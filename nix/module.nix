@@ -25,7 +25,7 @@ in
     };
 
     secretsFile = lib.mkOption {
-      type = lib.types.path;
+      type = lib.types.pathWith { inStore = false; absolute = true; }; # a plain `path` would be copied into the world-readable /nix/store
       example = "/run/secrets/m365-copilot.json";
       description = ''
         Path to a JSON file with M365 credentials:
