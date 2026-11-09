@@ -121,7 +121,7 @@
         "### E-C4 — `tool_choice` enforcement\r",
         "### E-C5 — Model comparison (agent path)\r",
         "## B. Throttle / degradation (api doc §7)\r",
-        "### E-T1 — Characterise the throttle  (`scripts/throttle-probe.mjs`)\r",
+        "### E-T1 — Characterise the throttle  (`scripts/research/throttle-probe.mjs`)\r",
         "### E-T2 — Is degradation grounding-path dependent?\r",
         "### E-T3 — Does a fresh login clear throttle, or is it just idle time?  (`scripts/throttle-recovery-ab.mjs`)\r",
         "## C. License-free capability unlocks (optionsSets — §8.1)\r",
@@ -971,7 +971,7 @@
       "purpose": "packages:\r   - \"packages/*\"\r allowBuilds:\r   '@parcel/watcher': true\r"
     },
     {
-      "path": "scripts/_probe-chat.mjs",
+      "path": "scripts/research/_probe-chat.mjs",
       "bytes": 10576,
       "lines": 264,
       "sha256": "b4f740dde7670e6ceb2994211bfa143cc840c6e1f54327cd6b297362ca8aac83",
@@ -982,18 +982,18 @@
       }
     },
     {
-      "path": "scripts/agent-model-probe.mjs",
+      "path": "scripts/research/agent-model-probe.mjs",
       "bytes": 3083,
       "lines": 83,
       "sha256": "dc85d2c6c31d677019b17a29eb32adf1c2c56ee9a29022e9e55067dcc1a0f270",
       "category": "experiments/harness",
-      "purpose": "// Read-only deep probe: can a Copilot Studio minimal agent carry a model\r // binding? Pull the FULL bot definition and hunt for model/deployment fields,\r // then try to discover a models-list endpoint. GETs only — mutates nothing.\r // Usage: M365_NO_INTERACTIVE=1 node scripts/agent-model-probe.mjs\r",
+      "purpose": "// Read-only deep probe: can a Copilot Studio minimal agent carry a model\r // binding? Pull the FULL bot definition and hunt for model/deployment fields,\r // then try to discover a models-list endpoint. GETs only — mutates nothing.\r // Usage: M365_NO_INTERACTIVE=1 node scripts/research/agent-model-probe.mjs\r",
       "syntax": {
         "ok": true
       }
     },
     {
-      "path": "scripts/agent-tone-probe.mjs",
+      "path": "scripts/research/agent-tone-probe.mjs",
       "bytes": 21910,
       "lines": 418,
       "sha256": "2f4e2a42845dc7c9aa80cfb97a6e514fda8e0f45d8f5d207070457043e0647bb",
@@ -1238,7 +1238,7 @@
       "purpose": "#!/usr/bin/env bash\r # Sweep 10 tool-calling prompting strategies through the live bench.\r # Each strategy = a fresh proxy with its own env, then the bench on a fixed task\r # subset. One strategy at a time (one port) so threads don't overlap. Results land\r"
     },
     {
-      "path": "scripts/cancel-frame-capture.mjs",
+      "path": "scripts/research/cancel-frame-capture.mjs",
       "bytes": 9944,
       "lines": 205,
       "sha256": "14d6dc23ac65793726f3b809029bbf137d263d0197e191d1c98fe20771ebe68e",
@@ -1249,7 +1249,7 @@
       }
     },
     {
-      "path": "scripts/claude-tools-probe.mjs",
+      "path": "scripts/research/claude-tools-probe.mjs",
       "bytes": 3259,
       "lines": 46,
       "sha256": "bbbe8d576cb3032e4b2c81a67948b25bb16e65e680126647e82195c1e469d0bb",
@@ -1315,7 +1315,7 @@
       }
     },
     {
-      "path": "scripts/code-interpreter-probe.mjs",
+      "path": "scripts/research/code-interpreter-probe.mjs",
       "bytes": 4826,
       "lines": 102,
       "sha256": "6a075e5ed5f819d724a1ca7d28faf78b60362c2602ecff2bb51f9ff967db201f",
@@ -1326,7 +1326,7 @@
       }
     },
     {
-      "path": "scripts/create-full-bot.mjs",
+      "path": "scripts/research/create-full-bot.mjs",
       "bytes": 5913,
       "lines": 107,
       "sha256": "f6e285ba6222dd0dd8fc310c3e86a40a1a48bb58de35f1083b565f0aba02220b",
@@ -1469,18 +1469,18 @@
       }
     },
     {
-      "path": "scripts/dataverse-bot-probe.mjs",
+      "path": "scripts/research/dataverse-bot-probe.mjs",
       "bytes": 3941,
       "lines": 76,
       "sha256": "b73c2eca44afd6e73a1e35df77fdaff28ddab19a86e0a9044b3f72dd44e12058",
       "category": "experiments/harness",
-      "purpose": "// Deep dig: read the agent's FULL definition straight from Dataverse (the store\r // the Studio UI actually uses) and its components, to find the model binding.\r // Read-only GETs. Usage: M365_NO_INTERACTIVE=1 node scripts/dataverse-bot-probe.mjs\r import { readFileSync } from \"node:fs\";\r",
+      "purpose": "// Deep dig: read the agent's FULL definition straight from Dataverse (the store\r // the Studio UI actually uses) and its components, to find the model binding.\r // Read-only GETs. Usage: M365_NO_INTERACTIVE=1 node scripts/research/dataverse-bot-probe.mjs\r import { readFileSync } from \"node:fs\";\r",
       "syntax": {
         "ok": true
       }
     },
     {
-      "path": "scripts/disengage-agentless-probe.mjs",
+      "path": "scripts/research/disengage-agentless-probe.mjs",
       "bytes": 3355,
       "lines": 67,
       "sha256": "be408abcc176720834ec0f3c0df8ebc2fba9acd8f672b112b6eebb8a4f709be3",
@@ -1491,7 +1491,7 @@
       }
     },
     {
-      "path": "scripts/disengage-config-probe.mjs",
+      "path": "scripts/research/disengage-config-probe.mjs",
       "bytes": 2892,
       "lines": 55,
       "sha256": "058990c7b262988b155ff9c8fe17e2021be52cad1b72cabb296fb0b6f40170ce",
@@ -1510,7 +1510,7 @@
       "purpose": "#!/usr/bin/env bash\r # F22 science: map the boundary of the \"replace existing value\" Disengage trigger.\r # Hits the live proxy (real agent+framing path) with a matrix of phrasings/contents,\r # classifies each as REFUSE / TOOL_CALL / PROSE, n=REPEAT each, spaced for thread-rate.\r"
     },
     {
-      "path": "scripts/fork-probe.mjs",
+      "path": "scripts/research/fork-probe.mjs",
       "bytes": 4699,
       "lines": 80,
       "sha256": "7967006d183b60076e6eb3e94fcfa383509f84cd53416a520c949b30d441088f",
@@ -1521,7 +1521,7 @@
       }
     },
     {
-      "path": "scripts/fork-scan.mjs",
+      "path": "scripts/research/fork-scan.mjs",
       "bytes": 4381,
       "lines": 82,
       "sha256": "4e2ff3b6988b1fda19deffa9dd528ac351d36515eed8544a4fd7c30860a38848",
@@ -1532,7 +1532,7 @@
       }
     },
     {
-      "path": "scripts/frame-dump-disengage.mjs",
+      "path": "scripts/research/frame-dump-disengage.mjs",
       "bytes": 6019,
       "lines": 122,
       "sha256": "90df1ffa3a7706bac18a6d42efd4978eab97a69f59d8bf05206793ab851a8f7c",
@@ -1543,7 +1543,7 @@
       }
     },
     {
-      "path": "scripts/frame-dump-probe.mjs",
+      "path": "scripts/research/frame-dump-probe.mjs",
       "bytes": 12634,
       "lines": 321,
       "sha256": "f326cea575ad4ea9976d96f203d075652e502ec5625d189469f6f2642bcde2d1",
@@ -1554,7 +1554,7 @@
       }
     },
     {
-      "path": "scripts/gateway-capture.mjs",
+      "path": "scripts/research/gateway-capture.mjs",
       "bytes": 4490,
       "lines": 76,
       "sha256": "ea444d8cf0dfe48959274c8ef1acc9d6fd83fbdbe257c0ec656a768bf8654dbb",
@@ -1565,7 +1565,7 @@
       }
     },
     {
-      "path": "scripts/gateway-explore.mjs",
+      "path": "scripts/research/gateway-explore.mjs",
       "bytes": 4888,
       "lines": 91,
       "sha256": "8e7bd709802af1cb2b4e33b37627cfea0db1cab859aab66f35dd8824e6175c0f",
@@ -1576,7 +1576,7 @@
       }
     },
     {
-      "path": "scripts/guard-experiment.mjs",
+      "path": "scripts/research/guard-experiment.mjs",
       "bytes": 2912,
       "lines": 46,
       "sha256": "e39427d012f842c8893502319c7483b88d586b6702982c6bab3e20d9807812f3",
@@ -1701,7 +1701,7 @@
       }
     },
     {
-      "path": "scripts/image-artifact-auth-probe.mjs",
+      "path": "scripts/research/image-artifact-auth-probe.mjs",
       "bytes": 9194,
       "lines": 177,
       "sha256": "3cef5d791a4561bc033139977a26afda50e32da283c77c745f2c71971bd80c40",
@@ -1712,7 +1712,7 @@
       }
     },
     {
-      "path": "scripts/image-gen-smoke.mjs",
+      "path": "scripts/research/image-gen-smoke.mjs",
       "bytes": 1392,
       "lines": 27,
       "sha256": "569a29ecd59c0b34df49766fb1787230839736d45e9790d1b3b8c9165ace94e5",
@@ -1723,7 +1723,7 @@
       }
     },
     {
-      "path": "scripts/image-input-probe.mjs",
+      "path": "scripts/research/image-input-probe.mjs",
       "bytes": 2622,
       "lines": 48,
       "sha256": "bb0b2f0bd7ceb7f650a17d40f7e7cbffceebacbaca415f8ed872bee96a3bdc9b",
@@ -1734,7 +1734,7 @@
       }
     },
     {
-      "path": "scripts/image-options-verify.mjs",
+      "path": "scripts/research/image-options-verify.mjs",
       "bytes": 3064,
       "lines": 57,
       "sha256": "71eb0efcf237887489c2b37066196bc1493176184022dbf04ea201c078f5d845",
@@ -1745,7 +1745,7 @@
       }
     },
     {
-      "path": "scripts/input-size-bisect.mjs",
+      "path": "scripts/research/input-size-bisect.mjs",
       "bytes": 6425,
       "lines": 148,
       "sha256": "aa272afb20f66701f6a94b23850f90de03d7b633077bb8fafcd7944964b47260",
@@ -1756,12 +1756,12 @@
       }
     },
     {
-      "path": "scripts/listbots-probe.mjs",
+      "path": "scripts/research/listbots-probe.mjs",
       "bytes": 1819,
       "lines": 45,
       "sha256": "c0648feeecbf064a88a6c71bdac80b9ff67fb9c2c4bd4c21fe5d32c86c93a451",
       "category": "experiments/harness",
-      "purpose": "// Read-only probe: dump the raw Copilot Studio listBots response so we can see\r // how the server reflects displayName -> shortBotName (the round-trip the\r // hash-in-name versioning depends on). GET requests only — creates nothing.\r // Usage: M365_NO_INTERACTIVE=1 node scripts/listbots-probe.mjs\r",
+      "purpose": "// Read-only probe: dump the raw Copilot Studio listBots response so we can see\r // how the server reflects displayName -> shortBotName (the round-trip the\r // hash-in-name versioning depends on). GET requests only — creates nothing.\r // Usage: M365_NO_INTERACTIVE=1 node scripts/research/listbots-probe.mjs\r",
       "syntax": {
         "ok": true
       }
@@ -1778,7 +1778,7 @@
       }
     },
     {
-      "path": "scripts/m365-gui-capture.mjs",
+      "path": "scripts/research/m365-gui-capture.mjs",
       "bytes": 6340,
       "lines": 108,
       "sha256": "d32fd9d9b7a8da848125011651c45ebaf934a2f2610f2d9400b012b0b93140ec",
@@ -1789,7 +1789,7 @@
       }
     },
     {
-      "path": "scripts/m365-gui-emulate.mjs",
+      "path": "scripts/research/m365-gui-emulate.mjs",
       "bytes": 9231,
       "lines": 134,
       "sha256": "498ea15f0f42667910fa9686260edcbacadbb47be3635d427d19c65f670a1937",
@@ -1800,7 +1800,7 @@
       }
     },
     {
-      "path": "scripts/mcp-agent-probe.mjs",
+      "path": "scripts/research/mcp-agent-probe.mjs",
       "bytes": 8065,
       "lines": 138,
       "sha256": "affe7878686014665a3ab36d5fc5e39e8797714457ca3cb5c64f7c0693fcc55f",
@@ -1811,7 +1811,7 @@
       }
     },
     {
-      "path": "scripts/opus-fallback-probe.mjs",
+      "path": "scripts/research/opus-fallback-probe.mjs",
       "bytes": 4842,
       "lines": 78,
       "sha256": "293a255439495f86db17de885fca5ef43a4814e4aa107114a2924e6f13f4c8fd",
@@ -1822,7 +1822,7 @@
       }
     },
     {
-      "path": "scripts/output-ceiling-probe.mjs",
+      "path": "scripts/research/output-ceiling-probe.mjs",
       "bytes": 5723,
       "lines": 133,
       "sha256": "9b1c4c0168e890abe81e64da4e85cc99218337476e4baa10b2803b0c523f3409",
@@ -1882,7 +1882,7 @@
       }
     },
     {
-      "path": "scripts/sonnet5-native-tools-probe.mjs",
+      "path": "scripts/research/sonnet5-native-tools-probe.mjs",
       "bytes": 8813,
       "lines": 138,
       "sha256": "51bd25da1e9cd145eb517aed490fa5843912e28743af18783d076313dff5fe86",
@@ -1904,7 +1904,7 @@
       }
     },
     {
-      "path": "scripts/temporary-chat-probe.mjs",
+      "path": "scripts/research/temporary-chat-probe.mjs",
       "bytes": 5678,
       "lines": 94,
       "sha256": "c61abecb224f3682b00a4fbc76bb0d2e2039a3c2508134f804b5be07e0ad4cd5",
@@ -1915,7 +1915,7 @@
       }
     },
     {
-      "path": "scripts/throttle-probe.mjs",
+      "path": "scripts/research/throttle-probe.mjs",
       "bytes": 4357,
       "lines": 86,
       "sha256": "38e9220d9b0b09500dbb88995cf77ee5171618bd1b01c14d4d6c11bb6e67e241",
@@ -1937,7 +1937,7 @@
       }
     },
     {
-      "path": "scripts/token-regen-probe.mjs",
+      "path": "scripts/research/token-regen-probe.mjs",
       "bytes": 2714,
       "lines": 47,
       "sha256": "aa584d442215cf9ed0ff7f0205cbe5bfcecfb68728055dd61808e08e52400dcb",
@@ -1948,7 +1948,7 @@
       }
     },
     {
-      "path": "scripts/tone-probe.mjs",
+      "path": "scripts/research/tone-probe.mjs",
       "bytes": 10029,
       "lines": 166,
       "sha256": "4d007649375357cba75e78b421c1b99ad764a9cb74778f44e0a702ef94ce713e",
@@ -1959,7 +1959,7 @@
       }
     },
     {
-      "path": "scripts/tool-compliance-experiment.mjs",
+      "path": "scripts/research/tool-compliance-experiment.mjs",
       "bytes": 9839,
       "lines": 210,
       "sha256": "f992bf4d5477cd6e5f9e533c643e5d8a70cc76904f0a3172e6038b85b74cf1b3",
@@ -1970,7 +1970,7 @@
       }
     },
     {
-      "path": "scripts/toolformat-experiment.mjs",
+      "path": "scripts/research/toolformat-experiment.mjs",
       "bytes": 3120,
       "lines": 80,
       "sha256": "1345dfe3a2fb02275e2b2b88e2e741f2087f0ae6b1e89b7573a05a3f7d6f3ea1",
@@ -1992,7 +1992,7 @@
       }
     },
     {
-      "path": "scripts/variants-bisect.mjs",
+      "path": "scripts/research/variants-bisect.mjs",
       "bytes": 11317,
       "lines": 216,
       "sha256": "6e2829792b945830dbef0180cd97512b3aa748953e32ca55c8c0825bab452589",

@@ -1,5 +1,5 @@
 import { getToken, decodeJwt } from "../../packages/core/dist/index.mjs";
-import { oneTurn } from "../_probe-chat.mjs";
+import { oneTurn } from "../research/_probe-chat.mjs";
 const token = await getToken(); const claims = decodeJwt(token);
 const tones = process.argv.slice(2).length ? process.argv.slice(2) : ["Claude_Fable", "Claude_Fable_Reasoning", "Gpt_5_5_Auto"];
 for (const tone of tones) {

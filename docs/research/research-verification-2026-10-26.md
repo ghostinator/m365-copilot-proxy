@@ -26,7 +26,7 @@ included `claude-sonnet` route and real read/write/edit/bash tools. This is one
 successful harness run, not a model ranking or a Sonnet 5 result.
 
 Evidence: private temp directory `m365-live-crud-71c7543c-5c8b-421f-8e26-a5b47dc2d2d6`.
-Reproduce with `M365_LIVE=1 node scripts/live-local-crud-probe.mjs`.
+Reproduce with `M365_LIVE=1 node scripts/research/live-local-crud-probe.mjs`.
 
 This is the useful capability beyond the browser's observed execution: the caller
 can supply tools that operate on its actual local filesystem or shell, validate
@@ -59,7 +59,7 @@ implementation. Temporary chat is already the proxy default (`disableMemory=1`);
 
 Evidence: private `m365-session-follow-up-5981f969-e7c8-4054-815f-f613f630bb8c`
 (first failure) and `m365-session-follow-up-4a0ced3a-c9ef-495b-aa50-1626313f523c`
-(successful repeat). Reproduce with `M365_LIVE=1 node scripts/live-session-follow-up.mjs`.
+(successful repeat). Reproduce with `M365_LIVE=1 node scripts/research/live-session-follow-up.mjs`.
 
 A separate **actual HTTP disconnect against rebuilt Nitro** also passed: cancel
 the SSE fetch after the first content character, observe Chathub Stop and its
@@ -80,7 +80,7 @@ Evidence: private `m365-live-crud-98eef840-621c-4ab3-b71e-9a19bbb1c986`
 (short refusal), `m365-live-crud-8d92121c-e2b9-415f-a83a-fd4b0ac3f55e`
 (cancel passed, missing-history recovery check invalid) and
 `m365-live-crud-1db524c2-779b-409e-92a9-adfe8f6483bf` (corrected pass).
-Reproduce with `M365_LIVE=1 node scripts/live-local-crud-probe.mjs --http-cancel`.
+Reproduce with `M365_LIVE=1 node scripts/research/live-local-crud-probe.mjs --http-cancel`.
 
 Four sanitized offline transport fixtures cover CodeInterpreter/Internal,
 CodeGenerator/GeneratedCode, CodeInterpreter/GeneratedCode and
@@ -115,7 +115,7 @@ before accepting any tool-call evidence. It permits one upstream chat send per
 HTTP request and blocks automatic resend attempts.
 
 Evidence: private `m365-deepwork-124dcbda-67e5-46d0-b9b0-b00ad57eb088`.
-Reproduce with `M365_LIVE=1 node scripts/live-deepwork-route-probe.mjs`.
+Reproduce with `M365_LIVE=1 node scripts/research/live-deepwork-route-probe.mjs`.
 This n=1 task establishes feasibility, not a release-quality benchmark. No new
 model mapping, reasoning setting or default is shipped.
 

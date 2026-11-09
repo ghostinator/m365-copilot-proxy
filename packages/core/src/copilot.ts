@@ -300,7 +300,7 @@ export function isIncludedOpusModel(model: string): boolean {
 // - Tones in PREMIUM_ONLY_AGENT_TONES take the agent only on a premium
 //   account; on a non-premium one it's the same dead route, learned at runtime.
 //
-// Listed by exact tone. Check a new tone with `scripts/agent-tone-probe.mjs`
+// Listed by exact tone. Check a new tone with `scripts/research/agent-tone-probe.mjs`
 // on BOTH kinds of account before deciding which side it belongs on.
 export const AGENTLESS_TOOL_TONES: ReadonlySet<string> = new Set([
   "Gpt_6_Reasoning",

@@ -150,7 +150,7 @@ driving the actual `pi` agent headless against the proxy on fix-bug, verifying e
     **F17 edit-config Disengage probe** — highest RE value, cheap, no plumbing. Probe plan: vary the
     prompt to isolate the trigger — (a) reproduce original; (b) same edit, NO tools (plain chat);
     (c) reworded dropping "config"/"port"/".json" (e.g. "in data.txt change 3000 to 8080");
-    (d) framed as a bugfix. Use scripts/_probe-chat.mjs (single-turn, reports messageType). n≈2-3
+    (d) framed as a bugfix. Use scripts/research/_probe-chat.mjs (single-turn, reports messageType). n≈2-3
     each, SEQUENTIAL (stop the sweep first — one thread at a time). Goal: is it the config/port
     wording, the filename, or the tool-framing+config combo that trips Disengaged?
 - 2026-06-25 02:28 — wake 5. **Confound resolved + 2 findings graduated + sweep pivoted to goal.**

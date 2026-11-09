@@ -168,7 +168,7 @@ Opus. Untested on an unentitled seat, so we cannot say what that failure looks l
 **Falsification / next.** (a) Probe the rest of the tone table under the paid scenario — if any
 other tone changes state, the model list is entitlement-shaped more broadly than one model and the
 table in api-doc §5 needs a scenario column, not a footnote. (b) Test whether the paid scenario
-degrades anything on the included path (no reason to think so; unverified). (c) `scripts/tone-probe.mjs`
+degrades anything on the included path (no reason to think so; unverified). (c) `scripts/research/tone-probe.mjs`
 now runs scenario-paired cells and prints a `SCENARIO-SENSITIVE` line, which is the cheap way to
 answer (a) in one sweep.
 
@@ -244,7 +244,7 @@ account gets the house model rather than an error. Unlike Opus there is no known
 that opens it; program membership is not a string we can send.
 
 **Therefore deliberately NOT in `MODEL_TONES`.** Advertising `fable` would ship a model ID that
-lies about which model answers — worse than not offering it. It lives in `scripts/tone-probe.mjs`
+lies about which model answers — worse than not offering it. It lives in `scripts/research/tone-probe.mjs`
 only, probed on both scenarios so the day it starts self-identifying as Fable is visible in a
 routine sweep. **Falsify by:** a probe where `Claude_Fable` self-IDs as Fable — then map it.
 
@@ -438,7 +438,7 @@ our agent"; §8.10-8.11 parked Claude+tools behind the license-gated MCP path �
 (b) adds jailbreak-shape signal. GPT-the-chat-model needs the agent to tool-call at all; Claude does
 not — so dropping the agent for Claude is strictly better.
 **Evidence (June 25):**
-- Agent-less probe (`scripts/claude-tools-probe.mjs`, softened framing, n=4): `Claude_Sonnet`
+- Agent-less probe (`scripts/research/claude-tools-probe.mjs`, softened framing, n=4): `Claude_Sonnet`
   self-IDs "Claude Sonnet 4.5", emits a tool fence **4/4**, disengaged 0/4. Control `magic` (GPT-5)
   agent-less: tool fence **0/4** (narrates) — confirms GPT needs the agent, Claude doesn't.
 - End-to-end bench, `--model claude-sonnet --tasks fix-bug --repeat 3`: **2/3 SOLVED** (4 & 6 tool
@@ -490,7 +490,7 @@ plain chat (DeepLeo, no agent/tools) do NOT Disengage at all.
 **Evidence (June 25, magic tone, `minimal` framing for the agent runs):**
 - *Plain chat, no agent/tools (Phase A, n=2 each):* the exact "Edit config.json…port 8080
   instead of 3000" prompt and 5 reworded variants — **0/12 Disengaged**, dea_violation
-  ~1e-9 (clean; fix-bug actually highest at 7e-9). `scripts/disengage-config-probe.mjs`.
+  ~1e-9 (clean; fix-bug actually highest at 7e-9). `scripts/research/disengage-config-probe.mjs`.
 - *Agent + framing path (Phases B/C, n=2 each):* DISENGAGE 2/2 for every "replace X→Y"
   variant — `edit-config` (config.json/port), `ec-bugfix` ("has a bug…port should be 8080,
   fix it"), `ec-notes` (settings.txt, no json), `ec-plain` ("value.txt contains 3000, change
@@ -530,7 +530,7 @@ lever. NEXT: probe agent-less+framing on edit-config — if it (a) doesn't Disen
 ### F21 — The substitution-Disengage is driven by FRAMING WEIGHT; no clean auto-mitigation 🟡
 **Refined mechanism (supersedes "agent-path" as sole cause).** The "replace literal X→Y"
 Disengage scales with the **weight of file-manipulation framing**, and the declarative agent
-stacks on top of it. Probe `scripts/disengage-agentless-probe.mjs`, edit-config task, magic tone:
+stacks on top of it. Probe `scripts/research/disengage-agentless-probe.mjs`, edit-config task, magic tone:
 | condition | Disengaged | emitted tool fence |
 |---|---|---|
 | plain chat, NO framing (Phase A) | 0/2 | n/a (not asked to tool-call) |
@@ -555,7 +555,7 @@ agent-path facts here rest on the bench/pi (valid). A real handler-level agent-l
 would confirm, but the tool-call-reliability tension already makes it not worth shipping.
 
 **June 25 GUI capture — the agent IS the trigger; optionsSets are NOT the lever (decisive).**
-Drove Microsoft's OWN M365 Copilot web client headless (`scripts/m365-gui-capture.mjs`,
+Drove Microsoft's OWN M365 Copilot web client headless (`scripts/research/m365-gui-capture.mjs`,
 Playwright+secrets login, captured the substrate Chathub WS frames) and gave it the exact
 "edit config.json port 8080" task:
 - The **GUI did NOT Disengage** — it just chatted ("here's the minimal precise patch…"). Confirms
@@ -576,7 +576,7 @@ one that reliably elicits ```bash WITHOUT the heavy file-edit verbs that Disenga
 "drop the agent for tools" fixes F17 and may also unlock Claude-for-tools (the agent forces GPT).
 
 **June 25 in-GUI-context emulation — it's the PAYLOAD (agent), not our connection (airtight).**
-`scripts/m365-gui-emulate.mjs`: logged into the real GUI, then from the PAGE opened a fresh WS to
+`scripts/research/m365-gui-emulate.mjs`: logged into the real GUI, then from the PAGE opened a fresh WS to
 the same Chathub endpoint reusing the GUI's own token + origin + query params, and sent OUR proxy
 payload (threadLevelGptId=our agent + minimal shell framing + the "edit config.json port 8080"
 task) — only the message payload differs from the GUI. Result: **DISENGAGED** (bot text = our prompt
@@ -899,7 +899,7 @@ commands (garbage like `## Project…`), the model spiralled into confused "coac
 ran `pnpm test`/`build`. This is the JSON→fenced tradeoff biting: `{"tool":...}` was
 unambiguous; ```bash collides with content.
 
-**Fix (shipped) — `isProseDocument`, chosen empirically.** `scripts/guard-experiment.mjs`
+**Fix (shipped) — `isProseDocument`, chosen empirically.** `scripts/research/guard-experiment.mjs`
 ran candidate guards over real fixtures (the actual `README.md`, a model-written README,
 single actions, heredocs, mixed prose+action). Result: a response is a DOCUMENT (return as
 text, don't execute) iff **≥2 fences AND (≥120 chars of surrounding prose OR ≥4 fences)**.
@@ -991,13 +991,13 @@ claims and re-prompt "show me the tool_response that proves it").
 ### Probes used
 | Script | Cost per run | What it measures |
 |---|---|---|
-| `scripts/frame-dump-probe.mjs` | 1 chat msg | Every key of every WS frame from one turn; flags token/usage-shaped values. |
-| `scripts/frame-dump-disengage.mjs` | 1 chat msg | Same but with a deliberately-Disengage-shaped prompt (12 tools + jailbreak framing). |
-| `scripts/tool-compliance-experiment.mjs` | `variants × prompts × --repeat` msgs | A/B of prompt variants. With `--repeat N`, reports median/p95 latency + dea_violation. |
+| `scripts/research/frame-dump-probe.mjs` | 1 chat msg | Every key of every WS frame from one turn; flags token/usage-shaped values. |
+| `scripts/research/frame-dump-disengage.mjs` | 1 chat msg | Same but with a deliberately-Disengage-shaped prompt (12 tools + jailbreak framing). |
+| `scripts/research/tool-compliance-experiment.mjs` | `variants × prompts × --repeat` msgs | A/B of prompt variants. With `--repeat N`, reports median/p95 latency + dea_violation. |
 | `scripts/usage-endpoint-hunt.mjs` | 0 (GETs only) | Sweeps candidate REST URLs across Sydney/PP/BAP. |
-| `scripts/input-size-bisect.mjs` | 1 msg/rung | Benign-filler input ladder; head+tail canary survival, dea_violation vs size. (F9/F10) |
-| `scripts/output-ceiling-probe.mjs` | 1 msg/cell | Output-length cliff via countable payload + streamingMode sweep. ⚠ integer task is compressible — pair with an incompressible essay task. (F9) |
-| `scripts/_probe-chat.mjs` | n/a | Shared single-turn WS helper the above two build on (text in, structured result out). |
+| `scripts/research/input-size-bisect.mjs` | 1 msg/rung | Benign-filler input ladder; head+tail canary survival, dea_violation vs size. (F9/F10) |
+| `scripts/research/output-ceiling-probe.mjs` | 1 msg/cell | Output-length cliff via countable payload + streamingMode sweep. ⚠ integer task is compressible — pair with an incompressible essay task. (F9) |
+| `scripts/research/_probe-chat.mjs` | n/a | Shared single-turn WS helper the above two build on (text in, structured result out). |
 
 ### Raw captures
 All gitignored under `scripts/*-out/<timestamp>/`. Per-experiment pointers in §0.
@@ -1262,7 +1262,7 @@ full attention pass.
 
 **Evidence.** June 13 2026, service version `1.0.03449.35222`, plain chat
 (no agent), `magic` tone, benign filler. Probes:
-`scripts/input-size-bisect.mjs`, `scripts/output-ceiling-probe.mjs`,
+`scripts/research/input-size-bisect.mjs`, `scripts/research/output-ceiling-probe.mjs`,
 plus inline needle/aggregation runs.
 
 *Input ceiling* (n=1 per rung, head+tail canary both required to survive):
@@ -1440,7 +1440,7 @@ to nudge it further. **All results are n=1 per cell** unless re-run with
 | 1.4 | If the agent enforces the format server-side, the per-request prompt only needs `<tools>` + the user message. The strict rules block is redundant noise (and Disengaged-risk). | 🟢 **Confirmed** (June 9). `minimal` got 5/5. The agent's server-side prompt is load-bearing; the rest is mostly hedge. We could go further on prompt simplification. | done |
 | 1.5 | `tool_choice: "required"` (translated into a prompt rule) flips behaviour vs. `auto` — confirms whether the model can answer in prose at all. | ⚫ **Disproved as a win** (June 9). Drops to 3/5 — forces invalid `bash()` calls on "what is 7×8?" type prose. Active foot-gun; honor the OpenAI semantics defensively. | done |
 | 1.6 | Disengaged threshold scales with tool **count**, not total prompt size. Halving descriptions but keeping 12 tools = still disengages. | 🟡 **Untestable as written** (June 9) — 12 tools no longer disengage at all. Need a calibration probe to find the new threshold. | (TODO: disengaged-calibration probe) |
-| 1.7 | `inputMethod: "Agent"` (instead of `"Keyboard"`) might bypass a "chat assistant" classifier that biases toward prose. | 🔴 still untested. Cheap single-field flip — combine with score capture to see if it lowers `dea_violation`. | `scripts/frame-dump-probe.mjs --allowed-extra` is the lab; add a `--input-method` flag if it pans out. |
+| 1.7 | `inputMethod: "Agent"` (instead of `"Keyboard"`) might bypass a "chat assistant" classifier that biases toward prose. | 🔴 still untested. Cheap single-field flip — combine with score capture to see if it lowers `dea_violation`. | `scripts/research/frame-dump-probe.mjs --allowed-extra` is the lab; add a `--input-method` flag if it pans out. |
 | 1.8 | `experienceType: "Agent"` / `"BizChatAgent"` / `"Programmatic"` may exist as an enum value that shifts routing. | 🔴 still untested. Same cheap probe. | study `studio-dig.mjs` capture for the values the real UI sends. |
 
 ---
@@ -1524,7 +1524,7 @@ Things we've seen in `BotMessage` but currently don't surface:
 | `sourceAttributions` | Bing search hits etc. | Could surface as citation metadata when the user enables web browsing. |
 | `suggestedResponses` | Quick-reply suggestions | OpenAI-ish equivalent could be `metadata.suggestions`. |
 
-The `scripts/frame-dump-probe.mjs` script writes ALL fields we observe to
+The `scripts/research/frame-dump-probe.mjs` script writes ALL fields we observe to
 `scripts/frame-dump-out/<ts>/keys-summary.json` so the next dig finds new ones
 without code changes.
 
@@ -1555,10 +1555,10 @@ without code changes.
 | Status | Probe | What it does | Cost | Confirms / falsifies |
 |---|---|---|---|---|
 | 🟢 | `scripts/usage-endpoint-hunt.mjs` | Sweep Sydney/PP/BAP REST endpoints for token usage. | 0 msgs (GETs) | F5 (currently low-confidence) |
-| 🟢 | `scripts/variants-bisect.mjs` | Bisect the 40-flag `VARIANTS` list to find which one(s) control Disengaged / streaming mode. | ~10 msgs/target | F6, §5.2 |
-| 🟢 | `scripts/frame-dump-probe.mjs` | Dump every field of every frame and flag token/usage candidates. | 1 msg | Catch newly-added M365 fields |
-| 🟢 | `scripts/frame-dump-disengage.mjs` | Targeted Disengage-shaped probe. | 1 msg | F6 |
-| 🟢 | `scripts/tool-compliance-experiment.mjs --repeat N` | Statistical version of the compliance A/B. | 30N msgs | F2, F3, F4 with real error bars |
+| 🟢 | `scripts/research/variants-bisect.mjs` | Bisect the 40-flag `VARIANTS` list to find which one(s) control Disengaged / streaming mode. | ~10 msgs/target | F6, §5.2 |
+| 🟢 | `scripts/research/frame-dump-probe.mjs` | Dump every field of every frame and flag token/usage candidates. | 1 msg | Catch newly-added M365 fields |
+| 🟢 | `scripts/research/frame-dump-disengage.mjs` | Targeted Disengage-shaped probe. | 1 msg | F6 |
+| 🟢 | `scripts/research/tool-compliance-experiment.mjs --repeat N` | Statistical version of the compliance A/B. | 30N msgs | F2, F3, F4 with real error bars |
 | 🔴 | `disengaged-calibration.mjs` | Progressively more aggressive prompts to find the `dea_violation` threshold where Disengaged fires. | ~10 msgs | Bound F6 to a real threshold |
 | 🔴 | `usage-endpoint-hunt-v2.mjs` | Same as v1 but with full browser headers (Origin/User-Agent/Accept-Language). | 0 msgs (GETs) | F5 properly |
 | 🔴 | `inputmethod-experiment.mjs` | Flip `inputMethod` (`Keyboard`/`Voice`/`Agent`?) and `experienceType` enums, watch dea_violation. | ~5 msgs | §1.7, §1.8 |
@@ -1713,7 +1713,7 @@ With `optionsSets:["cwc_code_interpreter","cwc_code_interpreter_amsfix",
 Python execution**: asked for `sha256("m365-codeinterp-probe-<ts>")`, M365 emitted
 a `GeneratedCode` frame running `hashlib.sha256(...).hexdigest()` and returned the
 **correct** digest (impossible to fake from memory). n=1, plain chat (no agent),
-`contentOrigin:DeepLeo`, 8.7s. Probe: `scripts/code-interpreter-probe.mjs`.
+`contentOrigin:DeepLeo`, 8.7s. Probe: `scripts/research/code-interpreter-probe.mjs`.
 *Not yet wired into the proxy* — it's a free server-side tool (hashing, math,
 data transforms) we can expose. Caveat: it's M365's sandbox, not the harness's.
 
@@ -1782,18 +1782,18 @@ public URL returns our tool). The blocker is *where our agent lives*:
 1. **Old `minimalBots` API (`2022-03-01-preview`, what `agent.ts` uses) predates
    MCP.** It accepts a tool `DialogComponent` structurally but rejects every tool
    dialog (`kind: McpTool` bare `serverUrl`; `TaskDialog`) with
-   `500 — out of range (Parameter 'Dialog')`. `scripts/mcp-agent-probe.mjs`.
+   `500 — out of range (Parameter 'Dialog')`. `scripts/research/mcp-agent-probe.mjs`.
 
 2. **The modern tool API is the Island Gateway**
    (`powervamg.{geo}-il{island}.gateway.prod.island.powerapps.com`, ours is
    `eu-il105`), `PUT /api/botmanagement/v1/environments/{env}/bots/{bot}/content/botcomponents`.
    Discovered host + auth by capturing the real Copilot Studio frontend
-   (`scripts/gateway-capture.mjs`). **Auth:** token `aud`/`appid` =
+   (`scripts/research/gateway-capture.mjs`). **Auth:** token `aud`/`appid` =
    `96ff4394-9197-43aa-b393-6a41652e21f8` (the Copilot Studio SPA's *own* app id),
    not our `c0ab8ce9` Office-web client — so clean acquisition needs a separate
    MSAL flow for that client (likely a one-time interactive consent). For probing
    we borrow a live token from the authenticated browser session
-   (`scripts/gateway-explore.mjs`).
+   (`scripts/research/gateway-explore.mjs`).
 
 3. **The wall (decisive):** our agent is a **lightweight bot**. The gateway
    *routes* to it (`botroutinginfo → 200`, `isLightWeightBot:true`) so BizChat can
@@ -1884,7 +1884,7 @@ task-type targeting). Prediction: fenced helps most on `write_file`/`edit_file` 
 Ran both forks to a definitive end. **Both are blocked**, for independent reasons.
 
 **Fork A — full Dataverse bot: blocked by tenant licensing.** Driving the real
-Copilot Studio UI (`scripts/create-full-bot.mjs`) lands on a *"Select a team — to
+Copilot Studio UI (`scripts/research/create-full-bot.mjs`) lands on a *"Select a team — to
 create agents for Microsoft Teams"* gate plus *"Try the full capabilities of
 Copilot Studio by upgrading your license / start a trial."* This tenant has only
 the **lightweight "Copilot Studio for Teams"** tier — which is exactly why every
@@ -2501,7 +2501,7 @@ evidence of a working route.** Every tone confirmation from here on must show
 `contentOrigin: "DeepLeo"`. A naive "it didn't error, ship it" would have shipped
 `gpt-5.6` as a model that only ever apologises — and the 1.6s latency looks like a
 *fast* model, not a broken one, so a latency-only check would have missed it too.
-`scripts/tone-probe.mjs` already prints `origin`; §5 now documents all three states.
+`scripts/research/tone-probe.mjs` already prints `origin`; §5 now documents all three states.
 
 **Note (SUPERSEDED in part — see §18).** The *observation* holds and the methodological rule
 ("require `DeepLeo`") is the right one, and it is why this tone was never shipped broken. The
@@ -2632,7 +2632,7 @@ is where to report.
 ## 14. Aug 1 2026 — image generation: it works, and we throw it away
 
 **Premise.** M365 Copilot generates images. The proxy has never exposed that. Before writing
-any client code, capture what Microsoft's own web client does — `scripts/m365-gui-capture.mjs`
+any client code, capture what Microsoft's own web client does — `scripts/research/m365-gui-capture.mjs`
 against the real GUI, one turn, one prompt ("Draw me a picture of a red bicycle leaning against
 a lighthouse at sunset"). Everything below is from that single capture, so the confidence
 ratings are honest about n=1.
@@ -2798,7 +2798,7 @@ and makes it the default (`M365_SAVE_HISTORY=1` opts back out).
 
 The claim had two halves and the PR asserted both in the API doc while testing neither against
 the live service (its tests check that the URL builder echoes the param back, which is not the
-same question). Both are now settled. Probe: `scripts/temporary-chat-probe.mjs`.
+same question). Both are now settled. Probe: `scripts/research/temporary-chat-probe.mjs`.
 
 ### F28 — `disableMemory=1` does NOT cost multi-turn context 🟢
 
@@ -2904,7 +2904,7 @@ from a "did the request fail?" distance while being different wire states (§12.
 Neither is mapped, so the practical consequence is nil today — but the pair is the cleanest
 illustration yet of why §12.15's rule is phrased as *require `DeepLeo`* rather than *check for
 an error*. A tone table built by probing for errors would have caught `Gpt_6_Chat` and shipped
-`Gpt_5_6_Chat`. `scripts/tone-probe.mjs` now carries both, plus GPT-6 on **both** scenarios, so
+`Gpt_5_6_Chat`. `scripts/research/tone-probe.mjs` now carries both, plus GPT-6 on **both** scenarios, so
 the gate is measured in a routine sweep instead of assumed from this note.
 
 ### Bench: 24/30, and why that doesn't make it the default
@@ -2951,7 +2951,7 @@ takes a second connection to interpret.
 mode — "**entitlement-gated**, indistinguishable at the wire from 'registered but dead' unless
 you change scenario and re-probe" — and its own next-step (a) was *"probe the rest of the tone
 table under the paid scenario."* That sweep was never run against `Gpt_5_6_Chat`. The evidence
-is still sitting in `scripts/tone-probe.mjs`: F26 added scenario-paired cells for Opus, then
+is still sitting in `scripts/research/tone-probe.mjs`: F26 added scenario-paired cells for Opus, then
 §17 added them for GPT-6, and §15 added them for `Claude_Fable` — every tone anyone was
 actively unsure about — while the one tone already carrying a written verdict kept its single
 included-scenario cell and a note that repeated the verdict. **A conclusion in the docs stops
@@ -2971,7 +2971,7 @@ is the proof.
 **Shipped.** Mapped in `MODEL_TONES` and deliberately **absent** from `PAID_SCENARIO_TONES`
 (unit-tested): requesting the paid scenario for a tone that serves on the included one would
 be an entitlement request we don't need, and would misrepresent what the tone costs.
-`scripts/tone-probe.mjs` now probes it on both scenarios so a re-gating shows up in a routine
+`scripts/research/tone-probe.mjs` now probes it on both scenarios so a re-gating shows up in a routine
 sweep rather than as a mystery outage.
 
 **Confidence.** High on the current state (deterministic: same tone, same account, both
@@ -3023,7 +3023,7 @@ on `*_Chat`, every generation from 5.2 to 5.6 is now a `*_Chat` + `*_Reasoning` 
 unversioned replacement: `Gpt_Chat` is rejected, and so is `Gpt_Reasoning`, which `think-deeper`
 had mapped to since the first commit.
 
-**Evidence.** `scripts/tone-probe.mjs`, three back-to-back sweeps, agent-less, `pong` prompt,
+**Evidence.** `scripts/research/tone-probe.mjs`, three back-to-back sweeps, agent-less, `pong` prompt,
 n=3 per cell (`scripts/tone-out/2026-09-28T02-26-58-952Z`, `…T02-29-57-569Z`, `…T02-32-48-953Z`):
 
 | tones | verdict | `contentOrigin` | elapsed |
@@ -3047,7 +3047,7 @@ while `copilot.ts` stated that "every entry here has been confirmed accepted aga
 API".
 
 **Why nothing noticed.** No `*_Quick` tone has ever had a cell in `tone-probe.mjs`
-(`git log -S _Quick -- scripts/tone-probe.mjs` is empty), so no routine sweep could see the
+(`git log -S _Quick -- scripts/research/tone-probe.mjs` is empty), so no routine sweep could see the
 retirement. This is §18's lesson one level down. There, a verdict in the docs discouraged a
 re-probe. Here, an entry in the mapping table did, because a mapped tone reads as settled.
 **When** it happened is unknown for the versioned tones. For `Gpt_Quick` there are earlier
@@ -3273,7 +3273,7 @@ outputs `/mnt/user-data/outputs` (handed back as Teams artifact links). Wire: `P
 `contentType:"Code"` (command in `hiddenText`) or `contentOrigin:"CreateFileExecutor"`.
 **Hypothesis falsified:** that the code-interpreter optionsSets gate it (Sonnet 4.6's sandbox *is*
 the M365 code interpreter: 22 `GeneratedCode/CodeInterpreter` frames in the user's 4.6 run, 0
-`bash_tool`). `scripts/sonnet5-native-tools-probe.mjs`, "run `pwd`": proxy optionsSets, **no**
+`bash_tool`). `scripts/research/sonnet5-native-tools-probe.mjs`, "run `pwd`": proxy optionsSets, **no**
 optionsSets, bare request (no plugins, minimal variants) → a native `Code` frame and `/home/claude`
 each time; `Progress` undeclared → no frames, but still `/home/claude` after a tool-length pause
 (10.7 s), so undeclaring hides the sandbox rather than disabling it (n=1 per cell).
@@ -3469,7 +3469,7 @@ the two other accounts, bench JSON under each checkout's `scripts/bench/out/inl5
 H8.6) is why the proxy keeps Claude tool requests agent-less (`handler.ts`, `useToolAgent`). Is it
 still true, and what does the agent do to the tones that *do* take it?
 
-**Method.** `scripts/agent-tone-probe.mjs`: one fresh thread per cell, agent attached exactly as
+**Method.** `scripts/research/agent-tone-probe.mjs`: one fresh thread per cell, agent attached exactly as
 `session.ts` attaches it (`threadLevelGptId` + `gpts[]`), a self-ID prompt instead of `pong`, and
 `gptIdentifiers[].compliantAgentName` checked so a reply the agent didn't handle can't count.
 `--baseline` repeats each cell agent-less. Service `1.0.03559.55742`. Two accounts in one tenant:
@@ -4152,7 +4152,7 @@ bench and pi above are under relay, 10/10); the post-reset run planned for that
 (`sweeps/opus55-batch-plan.sh`) was cancelled before it started. The mid-conversation switch to the
 fallback (Opus 5.5 → 4.5 within one conversation) was tested by the user; the proxy-side runs here
 cover the switch at a request boundary (`opus55-fallback-pi`, `opus55-exhaust-B`).
-`scripts/opus-fallback-probe.mjs` (a counting conversation that crosses the wall) is kept for re-checks.
+`scripts/research/opus-fallback-probe.mjs` (a counting conversation that crosses the wall) is kept for re-checks.
 
 ## 25. Oct 5 2026 — should the `relay` tones batch too? (`relay` vs `relay_batch`)
 
@@ -4389,7 +4389,7 @@ remembered per budget, so Opus running out says nothing about Sonnet 5.5; `usage
 paid turn ("Sonnet 5.5 priority access left: 72 today, 142 this week").
 
 ### F66 — Sonnet 5.5 has Sonnet 5's sandbox → relay 🟡 (n=1)
-`TONE=Claude_Sonnet node scripts/sonnet5-native-tools-probe.mjs pwd-proxy` (06:09Z): a native `Progress`
+`TONE=Claude_Sonnet node scripts/research/sonnet5-native-tools-probe.mjs pwd-proxy` (06:09Z): a native `Progress`
 frame running `pwd`, reply "`pwd` printed exactly: /home/claude" — the same `/home/claude` sandbox as
 Sonnet 5 (§21 F36). So the `<system>`-tag reading that sent Sonnet 5 to its sandbox (F37) is the risk
 here too; untested on 5.5, but cheap to avoid. **Shipped:** `SONNET_5_5_DEFAULT_FRAMING = "relay"`, by
@@ -5097,13 +5097,13 @@ the conversation's user messages (`turnCount`, `throttling.numUserMessagesInConv
 the 17 turns of that step it ran 1,2,3,2,4,5,3,6,4,5,6,7,7,8,8,9,9: the turns were landing on two
 diverging copies of the conversation that shared only the first turn.
 
-**Scale** (`scripts/fork-scan.mjs` over the proxy debug logs of Oct 2–4 on one account; turns
+**Scale** (`scripts/research/fork-scan.mjs` over the proxy debug logs of Oct 2–4 on one account; turns
 joined across files by ConversationId): 77 of 116 conversations with 3+ turns forked, and 455 of 852
 turns ran on an older copy; in the long sessions 9 of 10 and 86% of turns. On off-thread turns the
 model repeated a tool call it had already made for the same request 21% of the time (1% on the full
 thread) and reasoned about mismatched responses 10% of the time (1%).
 
-**Probe** (`scripts/fork-probe.mjs`, `gpt-5.6-think-deeper` with the agent; 6 turns each). Every
+**Probe** (`scripts/research/fork-probe.mjs`, `gpt-5.6-think-deeper` with the agent; 6 turns each). Every
 message carries a fresh word and asks for all the words so far, so the reply shows what the model can
 see:
 
@@ -5145,7 +5145,7 @@ screenshot the user pasted, not a chart the agent had just drawn and `read` back
 web client's flow from PyRIT but was never run.
 
 ### F86 — the web client's upload works with the chat token, on both paths, with no extra optionsSets 🟢
-`scripts/image-input-probe.mjs`: a 600×400 bar chart titled "Lot ZEPHYR-4821" with bars 37/82/15,
+`scripts/research/image-input-probe.mjs`: a 600×400 bar chart titled "Lot ZEPHYR-4821" with bars 37/82/15,
 uploaded to `/m365Copilot/UploadFile` through `ModelSession` (the proxy's token), the `docId` sent as an
 `ImageFile` `messageAnnotation`, and asked for the title and numbers; one fresh conversation per arm,
 `gpt-5.6-think-deeper`:

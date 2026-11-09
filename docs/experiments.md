@@ -11,13 +11,13 @@ retain their dev-shell instructions. Never commit private temp traffic or auth f
 ```powershell
 node scripts/offline-handler-contract-probe.mjs
 $env:M365_LIVE='1'
-node scripts/live-local-crud-probe.mjs
+node scripts/research/live-local-crud-probe.mjs
 # Separate run, after cooldown:
-node scripts/live-session-follow-up.mjs
+node scripts/research/live-session-follow-up.mjs
 # Separate run, after cooldown:
-node scripts/live-local-crud-probe.mjs --http-cancel
+node scripts/research/live-local-crud-probe.mjs --http-cancel
 # Separate run, after cooldown:
-node scripts/live-deepwork-route-probe.mjs
+node scripts/research/live-deepwork-route-probe.mjs
 ```
 
 Each live script asserts its result and prints a private evidence directory. CRUD
@@ -137,10 +137,10 @@ gets a non-zero `SOLVED` / tool-call rate. **Always diff against the magic basel
 
 ## B. Throttle / degradation (api doc §7)
 
-### E-T1 — Characterise the throttle  (`scripts/throttle-probe.mjs`)
+### E-T1 — Characterise the throttle  (`scripts/research/throttle-probe.mjs`)
 - **Hypothesis (H8.20):** account degradation is request-rate (RPM) driven with a
   recovery window — staying under some RPM avoids it.
-- **Run:** `M365_NO_INTERACTIVE=1 CHROMIUM_PATH=$(which chromium) node scripts/throttle-probe.mjs --rpm 30 --max 25 --recover`
+- **Run:** `M365_NO_INTERACTIVE=1 CHROMIUM_PATH=$(which chromium) node scripts/research/throttle-probe.mjs --rpm 30 --max 25 --recover`
   Sweep `--rpm 10 / 30 / 60 / 120`.
 - **Read:** request index where `Disengaged`/empty onset begins per RPM, and the
   recovery delay. Output → a safe client-side pacing config (requests/min the proxy
@@ -170,7 +170,7 @@ gets a non-zero `SOLVED` / tool-call rate. **Always diff against the magic basel
 
 ## C. License-free capability unlocks (optionsSets — §8.1)
 
-All run with `scripts/_probe-chat.mjs` overrides; no license needed.
+All run with `scripts/research/_probe-chat.mjs` overrides; no license needed.
 
 ### E-O1 — Web-search toggle (H8.9)
 - **Run:** a probe sending `plugins:[]` + `optionsSets:["nosearchall"]` vs default;
@@ -188,7 +188,7 @@ All run with `scripts/_probe-chat.mjs` overrides; no license needed.
   vs filename echo.  **Cost:** ~3 msgs.  **Needs:** the upload-flow probe.
 
 ### E-O4 — Code interpreter regression (already wired)
-- **Run:** `node scripts/code-interpreter-probe.mjs` — SHA-256 oracle.
+- **Run:** `node scripts/research/code-interpreter-probe.mjs` — SHA-256 oracle.
 - **Read:** correct digest = real Python.  **Cost:** 1 msg. Use as a smoke test
   that the agent-less optionsSets path still works after changes.
 
@@ -197,7 +197,7 @@ All run with `scripts/_probe-chat.mjs` overrides; no license needed.
 ## D. Limits / regression (confirmed once — re-run to catch M365 changes)
 
 ### E-L1 — Input ceiling / retrieval depth (F9/F10)
-- **Run:** `node scripts/input-size-bisect.mjs` ; `code-interp-egress`-style needle
+- **Run:** `node scripts/research/input-size-bisect.mjs` ; `code-interp-egress`-style needle
   tests.  **Read:** still ≥500k-token accept, dispersed-fact recall, benign size
   never disengages.  **Cost:** ~6 msgs.
 
@@ -223,7 +223,7 @@ Sonnet 5.5, which has the same sandbox and a metered budget (80/day) — §26.
 - **Hypothesis:** some client-side field turns `bash_tool`/`create_file` off. Falsified so far for
   optionsSets, plugins, variants and `allowedMessageTypes`; next candidates: `gptDefinitions`,
   `clientOverrides.capabilities`, a different `clientInfo.clientPlatform`.
-- **Run:** `node scripts/sonnet5-native-tools-probe.mjs pwd-proxy,pwd-none,pwd-bare,pwd-noprogress`
+- **Run:** `node scripts/research/sonnet5-native-tools-probe.mjs pwd-proxy,pwd-none,pwd-bare,pwd-noprogress`
   (add a cell per candidate; `TONE=Claude_Sonnet` probes Sonnet 5.5 and spends its budget). **Read:** `native tool calls: N` and whether the reply says
   `/home/claude`. **Cost:** 1 fresh thread per cell — needs a paid seat.
 
@@ -265,7 +265,7 @@ See [verification](research/fix-verification-2026-10-24.md) and [operations](ope
 
 1. State the hypothesis + falsification criterion in `hypotheses.md`.
 2. Add a runnable recipe here (commands + readout + cost).
-3. Reuse `scripts/_probe-chat.mjs` (qualitative) or `scripts/bench/` (quantitative).
+3. Reuse `scripts/research/_probe-chat.mjs` (qualitative) or `scripts/bench/` (quantitative).
 4. Record the result back in `hypotheses.md` with sample size + evidence pointer.
 
 ## Dashboard analytics / inspector / report history (offline)

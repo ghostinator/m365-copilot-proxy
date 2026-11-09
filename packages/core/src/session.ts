@@ -32,7 +32,7 @@ const RS = "\x1E";
 const log = createLogger("session");
 
 // The exact frame the real m365.cloud.microsoft "Stop generating" button sends
-// (captured June 2026, scripts/cancel-frame-capture.mjs). It's a normal type:1
+// (captured June 2026, scripts/research/cancel-frame-capture.mjs). It's a normal type:1
 // invocation with target "stop" and invocationId "1" (distinct from chat's "0"),
 // sent on the same socket; the server acks with a type:3 completion and discards
 // the partial answer. See docs/m365-copilot-api.md §6 and hypotheses.md F11.
@@ -40,7 +40,7 @@ const STOP_FRAME = JSON.stringify({ arguments: [{}], invocationId: "1", target: 
 
 // Enabling these optionsSets unlocks M365's real server-side Python sandbox:
 // the model writes and EXECUTES Python and returns true results (verified with a
-// SHA-256 oracle — docs/hypotheses.md §8.9 / scripts/code-interpreter-probe.mjs).
+// SHA-256 oracle — docs/hypotheses.md §8.9 / scripts/research/code-interpreter-probe.mjs).
 // Applied only on the agent-less (plain-chat) path: the tool-calling agent wants
 // the model to emit tool JSON, not run its own Python, so we leave that path
 // untouched. Disable with M365_NO_CODE_INTERPRETER=1.

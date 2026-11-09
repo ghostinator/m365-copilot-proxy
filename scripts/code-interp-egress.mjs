@@ -10,7 +10,7 @@
 // Usage: node scripts/code-interp-egress.mjs <tunnel-base-url> ["python snippet hint"]
 import { readFileSync } from "node:fs";
 import { getToken, decodeJwt } from "../packages/core/dist/index.mjs";
-import { oneTurn } from "./_probe-chat.mjs";
+import { oneTurn } from "./research/_probe-chat.mjs";
 
 const TUNNEL = (process.argv[2] || readFileSync("/tmp/tunnel_url.txt", "utf8")).trim().replace(/\/$/, "");
 const HINT = process.argv[3] || "";

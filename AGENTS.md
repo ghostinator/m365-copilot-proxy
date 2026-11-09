@@ -118,7 +118,7 @@ hypothesis that teaches us something.
   experiment is a hypothesis + exact commands + how to read the result. Reach for
   it to *run* something; add to it when you design a new experiment.
 - **Probes live in `scripts/`** — small, single-purpose, read-mostly. Reuse
-  `scripts/_probe-chat.mjs` (one M365 turn in → structured result out; supports
+  `scripts/research/_probe-chat.mjs` (one M365 turn in → structured result out; supports
   `optionsSets` / `extraAllowed` / `plugins` / `variants` / `tone` / agent
   overrides) and copy an existing probe rather than starting from scratch.
 - **Quantify with the benchmark** — `scripts/bench/` (Terminal-Bench-style) scores
@@ -205,7 +205,7 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   **Prefer GPT-5.5 over GPT-5.6 for both, and for the default**: 5.5 wins the chat half of the
   bench (16/30 vs 7/30) and the reasoning half is a tie (26/30 vs 27/30, confab-retry off), so
   don't re-point them to 5.6 on the strength of the reasoning numbers.
-  `scripts/tone-probe.mjs` ends with a `MAPPED:` line that flags any mapped tone that isn't LIVE.
+  `scripts/research/tone-probe.mjs` ends with a `MAPPED:` line that flags any mapped tone that isn't LIVE.
   See docs/hypotheses.md §19.
 - **M365 disengages on large tool payloads.** Keep injected toolsets lean. This is why
   pi works and heavy harnesses (opencode) don't. The proxy also enforces one tool call per
@@ -285,7 +285,7 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   With the agent attached GPT-6 is
   a dead route on every account (`result: InternalError`; the proxy used to 502 on it, #41), and
   Claude is dead on non-premium accounts. Add a tone to `AGENTLESS_TOOL_TONES` only after
-  `scripts/agent-tone-probe.mjs` says so. Agent-less also means M365's code interpreter is on, and under `baseline` GPT-6
+  `scripts/research/agent-tone-probe.mjs` says so. Agent-less also means M365's code interpreter is on, and under `baseline` GPT-6
   worked there instead of acting (0/30); relay fixed that (30/30; 5/5 in real pi), and its default is now
   `relay_batch` (20/20 at a third fewer turns, 10/10 in real pi). See docs/hypotheses.md §22, §25.
 - **Some tones take the agent only on a premium account — and nothing on the token says which

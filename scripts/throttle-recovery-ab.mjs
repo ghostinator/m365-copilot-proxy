@@ -32,7 +32,7 @@
 // plus a printed per-token recovery summary + a verdict.
 
 import { getTokenSilent, loginAutomated, loadSecrets, decodeJwt } from "../packages/core/dist/index.mjs";
-import { oneTurn } from "./_probe-chat.mjs";
+import { oneTurn } from "./research/_probe-chat.mjs";
 import { mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 
