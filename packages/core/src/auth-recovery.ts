@@ -144,7 +144,3 @@ export async function awaitDegradationBackoff(): Promise<void> {
   if (slept > 0) log.info(`Backoff: paced this turn by ${Math.round(slept / 1000)}s (account degraded)`);
 }
 
-/** Whether the global policy is currently backing off. */
-export function isDegradationBackoff(): boolean {
-  return !disabled() && defaultController.isBackingOff();
-}

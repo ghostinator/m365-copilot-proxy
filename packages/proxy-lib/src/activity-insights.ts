@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { entry, CHAT_ENDPOINT_SQL_IDS, type ActivityQuery } from "./activity-schema.js";
+import { CHAT_ENDPOINT_SQL_IDS, type ActivityQuery } from "./activity-schema.js";
 
 const durations = { "24h": 86400000, "7d": 7 * 86400000, "30d": 30 * 86400000, "90d": 90 * 86400000, "365d": 365 * 86400000 };
 

@@ -26,4 +26,4 @@ createServer(async (req, res) => {
     res.writeHead(500, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: { message: String(e?.message || e) } }));
   }
-}).listen(PORT, () => console.log(`[serve] harness proxy on http://localhost:${PORT}`));
+}).listen(PORT, "127.0.0.1", () => console.log(`[serve] harness proxy on http://localhost:${PORT}`));

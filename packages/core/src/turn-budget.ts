@@ -1,5 +1,5 @@
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { basename, delimiter, join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { CONFIG_DIR } from "./storage.js";
 import { createLogger, fileLoggingEnabled, LOG_PATH } from "./log.js";
 

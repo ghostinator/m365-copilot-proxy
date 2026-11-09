@@ -576,61 +576,6 @@ async function loginInteractiveOwned(scopes: string[]): Promise<string> {
   }
 }
 
-// Ensure we hold a usable token. Retained as a MANUAL lever only — nothing auto-invokes
-// it anymore (see auth-recovery.ts: degradation is handled by backoff, not re-login).
-//
-// It used to force a fresh interactive login on the F13 belief that new tokens clear
-// throttle. They don't (H-R1 / API doc §2/§7: throttle is `oid`-keyed, and a regenerated
-// token carries the same `oid`), and the old code ALSO removed the cached account first —
-// discarding the refresh token and guaranteeing a full, fingerprint-heavy login every
-// time. We no longer do that: prefer a silent refresh (invisible, no login page), and
-// fall back to an automated login ONLY if silent genuinely can't produce a token.
-// Single-flight so concurrent callers share one refresh.
-let inflightReauth: Promise<boolean> | null = null;
-
-export function forceReauth(): Promise<boolean> {
-  return (inflightReauth ??= doForceReauth().finally(() => {
-    inflightReauth = null;
-  }));
-}
-
-async function doForceReauth(): Promise<boolean> {
-  try {
-    const silent = await getTokenSilent();
-    if (silent) {
-      log.info("forceReauth: refreshed silently — no interactive login needed");
-      return true;
-    }
-    const secrets = loadSecrets();
-    const canPromptHuman = interactiveApprovalEnabled() && interactiveAllowed();
-    if (!secrets) {
-      if (canPromptHuman) {
-        log.info("forceReauth: no secrets file, asking for interactive approval");
-        await loginInteractiveForScopes(SCOPES);
-        return true;
-      }
-      log.error("forceReauth: silent refresh failed and no secrets file — cannot re-login");
-      return false;
-    }
-    log.info("forceReauth: silent unavailable, doing automated login");
-    try {
-      await loginAutomated(secrets.email, secrets.password, secrets.mfaSecret);
-      log.info("forceReauth: automated login succeeded");
-      return true;
-    } catch (err: any) {
-      if (!canPromptHuman) throw err;
-      // Stored creds exist but didn't get through — a policy change, an MFA method
-      // swap, or a Conditional Access prompt. A human can still finish it.
-      log.info(`forceReauth: automated login failed (${err.message}), asking for interactive approval`);
-      await loginInteractiveForScopes(SCOPES);
-      return true;
-    }
-  } catch (err: any) {
-    log.error(`forceReauth failed: ${err.message}`);
-    return false;
-  }
-}
-
 export function loadSecrets(): {
   email: string;
   password: string;

@@ -5,7 +5,6 @@ export {
   getImageArtifactToken,
   loginAutomated,
   loadSecrets,
-  forceReauth,
   authenticationStatus,
   authenticationAccountKey,
   refreshAuthenticationSilently,
@@ -33,7 +32,6 @@ export { uploadImage, imageUrls, type ImageAnnotation } from "./image-input.js";
 export {
   noteRequestOutcome,
   awaitDegradationBackoff,
-  isDegradationBackoff,
   createBackoffController,
   type BackoffController,
   type BackoffOptions,

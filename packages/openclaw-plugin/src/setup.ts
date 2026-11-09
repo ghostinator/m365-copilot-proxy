@@ -4,10 +4,9 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { generateOpenClawConfig, startForOpenClaw } from "./index.js";
-import { getToken, createLogger } from "@m365-copilot/core";
+import { getToken } from "@m365-copilot/core";
 import { updateOpenClawConfig } from "./config.js";
 
-const log = createLogger("openclaw-setup");
 
 const OPENCLAW_CONFIG_DIR = join(homedir(), ".openclaw");
 const OPENCLAW_CONFIG_FILE = join(OPENCLAW_CONFIG_DIR, "openclaw.json");
