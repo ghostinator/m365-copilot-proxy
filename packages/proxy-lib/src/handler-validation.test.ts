@@ -61,6 +61,17 @@ describe("handler usage and finish_reason", () => {
   });
 });
 
+describe("handler tool_choice enforcement", () => {
+  it.each(["required", { type: "function", function: { name: "edit" } }])("fails loudly when %j was demanded but the model replied with text", async tool_choice => {
+    const { response, wire } = await respond("Sure, I will do that.", false, [tool], { tool_choice });
+    expect(response.status).toBe(502);
+    expect(wire).toContain("tool_choice_not_honoured");
+  });
+  it("still returns text under tool_choice auto", async () => {
+    expect((await respond("Sure.", false, [tool], { tool_choice: "auto" })).response.status).toBe(200);
+  });
+});
+
 describe("handler tool output contract", () => {
   it.each(["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft-04/schema#"])("accepts a tool schema declaring $schema %s", async dialect => {
     const withDialect = { ...tool, function: { ...tool.function, parameters: { $schema: dialect, ...tool.function.parameters } } };

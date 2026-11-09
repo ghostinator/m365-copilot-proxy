@@ -867,6 +867,10 @@ async function handleLocked(
       conv.pendingNote = notes.length ? notes.join("\n") : null;
       return { kind: "tools", toolCalls: parsed.toolCalls };
     }
+    // Prompt emulation cannot force a call; report that rather than returning prose where a call was required.
+    if (body.tool_choice === "required" || typeof body.tool_choice === "object") {
+      return { kind: "error", resp: jsonResponse(502, { error: { type: "tool_choice_not_honoured", code: "tool_call_required", message: "tool_choice required a tool call but the model replied with text. Retry the request." } }) };
+    }
     return { kind: "text", text: fullText };
   } else {
     // No tools — stream deltas live (onDelta) while buffering for the retry logic.
