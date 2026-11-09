@@ -126,10 +126,26 @@ export class ActivityDatabase {
     const value = metrics(request);
     this.add("hourly", id, value, Math.floor(at / hour) * hour, request); this.add("system_totals", id, value, undefined, request);
   }
+  private lastPrune = 0;
   write(requests: SavedRequest[]) {
     this.db.exec("BEGIN IMMEDIATE");
     try { for (const request of requests) this.insert(request); this.db.exec("COMMIT"); }
     catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    this.pruneOld();
+  }
+  /** Opt-in (M365_REQUEST_RETENTION_DAYS): drop per-request rows past the window, at most hourly. Hourly and total counters are kept. */
+  pruneOld(now = Date.now()) {
+    const days = Number(process.env.M365_REQUEST_RETENTION_DAYS);
+    if (!(days >= 1) || now - this.lastPrune < hour) return 0;
+    this.lastPrune = now;
+    const cutoff = now - Math.floor(days) * 24 * hour, old = "SELECT request_id FROM requests WHERE received_ms<?";
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.statement(`DELETE FROM request_errors WHERE request_id IN(${old})`).run(cutoff);
+      this.statement(`DELETE FROM request_timings WHERE request_id IN(${old})`).run(cutoff);
+      const { changes } = this.statement("DELETE FROM requests WHERE received_ms<?").run(cutoff);
+      this.db.exec("COMMIT"); return Number(changes);
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
   private migrate() {
     if (this.statement("SELECT value FROM metadata WHERE key='legacyMigrated'").get()) return;

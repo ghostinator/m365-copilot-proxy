@@ -13,6 +13,7 @@ The proxy holds your Microsoft 365 identity and Copilot licence and sits in fron
 
 ## Exposure rules
 - Default bind is `127.0.0.1`. A non-loopback bind is refused unless an API key is required (or `M365_ALLOW_KEYLESS_BIND=1`).
+- Dashboard > Application API keys has **Allow connections without a key** / **Require an API key** buttons (also `m365-proxy keys mode optional|required`). Requiring needs at least one active key. A non-loopback bind still needs `M365_ALLOW_KEYLESS_BIND=1` to start while keyless.
 - While keyless, a request whose `Host` is not loopback, an IP literal or listed in `M365_ALLOWED_HOSTS` is rejected (421), which blocks DNS-rebinding from a web page.
 - Browser origins are rejected unless same-origin or listed in `M365_ALLOWED_ORIGINS`.
 - `/dashboard` serves a static page; operator actions need a same-origin request plus the administrator password session or a host grant. Operator sign-in attempts are rate-limited per source address.

@@ -9,7 +9,7 @@ Security-relevant settings: bind address and API key (`M365_HOST`, `M365_API_KEY
 | Variable | Default / behaviour | Read at |
 |---|---|---|
 | `HOST` | update-handoff:18; nix module — bind address | proxy-lib/src/dashboard.ts:22, proxy/bin/cli.mjs:27, proxy/bin/cli.mjs:212, +3 more |
-| `M365_ALLOWED_HOSTS` | Comma-separated `Host` names accepted while no API key is required (loopback names and IP literals are always accepted); others get HTTP 421. | proxy-lib/src/http-policy.ts:36 |
+| `M365_ALLOWED_HOSTS` | Comma-separated `Host` names accepted while no API key is required (loopback names and IP literals are always accepted); others get HTTP 421. `*` disables the check. | proxy-lib/src/http-policy.ts:36 |
 | `M365_ALLOWED_ORIGINS` | CORS allowlist | proxy-lib/src/http-policy.ts:24, proxy/bin/cli.mjs:36, proxy/bin/cli.mjs:36 |
 | `M365_ALLOW_KEYLESS_BIND` | `1` lets the server listen on a non-loopback address without an API key. Default: refuse. | proxy-lib/src/http-policy.ts:63 |
 | `M365_ALLOW_MULTI_TOOL` | off | proxy-lib/src/handler.ts:843 |
@@ -18,6 +18,7 @@ Security-relevant settings: bind address and API key (`M365_HOST`, `M365_API_KEY
 | `M365_BACKOFF_MAX_MS` | 600000 | core/src/auth-recovery.ts:124 |
 | `M365_BACKOFF_THRESHOLD` | 3 | core/src/auth-recovery.ts:122 |
 | `M365_BACKOFF_WINDOW_MS` | 120000 — unvalidated `Number()` | core/src/auth-recovery.ts:121 |
+| `M365_REQUEST_RETENTION_DAYS` | Unset (default): per-request history is kept forever. When set to a number of days, older per-request rows are deleted hourly; lifetime and hourly totals are kept. | proxy-lib/src/activity-database.ts |
 | `M365_BACKUP_KEEP` | Number of newest scheduled backups to keep (default 7). Manual backups are never pruned. | proxy-lib/src/backup-scheduler.ts:69 |
 | `M365_BROWSER_PROFILE` | `<dir>/browser-profile` | core/src/auth.ts:123, core/src/storage.ts:53 |
 | `M365_CACHE_FILE` | `<dir>on` — via `resolveFile`; — duplicated logic | core/src/auth.ts:46, core/src/storage.ts:53 |

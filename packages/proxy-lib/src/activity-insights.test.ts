@@ -125,3 +125,14 @@ it("pages and compares saved checks without treating self-reported identities as
   db.close();
 });
 
+
+it("prunes per-request rows past M365_REQUEST_RETENTION_DAYS only when set, keeping lifetime totals", () => {
+  const db = new ActivityDatabase();
+  db.write([entry.parse(saved(100, now - 100 * 86_400_000)), entry.parse(saved(100, now))]);
+  expect(db.pruneOld(now)).toBe(0); // opt-in: unset means unlimited
+  vi.stubEnv("M365_REQUEST_RETENTION_DAYS", "90");
+  expect(db.pruneOld(now + 3_600_000)).toBe(1);
+  expect(db.snapshot(query({ range: "all" }), now).summary.chats).toBe(2);
+  expect(db.snapshot(query({ range: "24h" }), now).history.total).toBe(1);
+  db.close(); vi.unstubAllEnvs();
+});
