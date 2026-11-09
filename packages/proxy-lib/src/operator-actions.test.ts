@@ -34,6 +34,17 @@ it("requires an expiring host grant and exact browser origin, independently of a
   expect(f.access.allows(f.request({}, { "x-m365-operator": second.token }))).toBe(false);
   vi.restoreAllMocks(); f.activity.sources.close();
 });
+it("toggles required-key mode from the dashboard and refuses to require keys when none exist", async () => {
+  vi.stubEnv("M365_API_KEY", "");
+  const f = fixture(), action = (value: unknown) => operatorAction(f.request(value), f.activity, f.access, f.keys);
+  expect((await action({ action: "key-mode", required: true })).status).toBe(409);
+  await action({ action: "key-create", label: "App" });
+  expect(await (await action({ action: "key-mode", required: true })).json()).toEqual({ updated: true, required: true });
+  expect(f.keys.authorize(new Headers()).allowed).toBe(false);
+  expect((await action({ action: "key-mode", required: false })).status).toBe(200);
+  expect(f.keys.authorize(new Headers()).allowed).toBe(true);
+  f.activity.sources.close();
+});
 it("creates a token once, renames and revokes without enabling required-key mode", async () => {
   vi.stubEnv("M365_API_KEY", "");
   const f = fixture(), action = (value: unknown) => operatorAction(f.request(value), f.activity, f.access, f.keys);

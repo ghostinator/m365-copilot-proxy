@@ -47,6 +47,7 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("key-create"), label: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal("key-rename"), id: z.uuid(), label: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal("key-revoke"), id: z.uuid() }).strict(),
+  z.object({ action: z.literal("key-mode"), required: z.boolean() }).strict(),
   z.object({ action: z.enum(["status", "restart", "startup-enable", "startup-disable"]) }).strict(),
 ]);
 export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys, source?: string): Promise<Response> {
@@ -92,6 +93,7 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     if (value.action === "key-create") return Response.json(keys.create(value.label), { status: 201, headers });
     if (value.action === "key-rename") { keys.rename(value.id, value.label); return Response.json({ updated: true }, { headers }); }
     if (value.action === "key-revoke") { keys.revoke(value.id); return Response.json({ updated: true }, { headers }); }
+    if (value.action === "key-mode") { keys.mode(value.required); return Response.json({ updated: true, required: keys.status().required }, { headers }); }
     return Response.json(await serviceCommand(value.action, activity, "version" in value?value.version:undefined), { status: ["restart","update-apply","update-rollback","update-stage"].includes(value.action) ? 202 : 200, headers });
   } catch (error) {
     if(value.action.startsWith("profile-"))return Response.json({error:{message:"Profile operation failed. Choose an active named key and registered model; check host profile storage."}},{status:409,headers});
