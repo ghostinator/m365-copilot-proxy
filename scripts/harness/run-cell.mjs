@@ -12,6 +12,7 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
 import { TASKS } from "../bench/tasks.mjs";
+import { sandboxPath } from "../bench/sandbox-path.mjs";
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
@@ -69,7 +70,7 @@ function execTool(name, a, sandbox, cid) {
     if (name === "list") { const r = dexec(cid, `ls -la ${a.path ?? "."}`); return (r.stdout || r.stderr || "").slice(0, 3000); }
     if (name === "glob") { const r = dexec(cid, `find ${a.path ?? "."} -name '${(a.pattern ?? "*").replace(/'/g, "")}'`); return (r.stdout || "(none)").slice(0, 3000); }
     if (name === "grep") { const r = dexec(cid, `grep -rn '${(a.pattern ?? "").replace(/'/g, "")}' ${a.path ?? "."}`); return (r.stdout || "(no matches)").slice(0, 3000); }
-    const safe = (p) => { const full = join(sandbox, p ?? ""); if (!full.startsWith(sandbox)) throw new Error("path escapes sandbox"); return full; };
+    const safe = (p) => sandboxPath(sandbox, p);
     if (name === "read_file") return readFileSync(safe(a.path), "utf8").slice(0, 6000);
     if (name === "write_file") { const f = safe(a.path); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, a.content ?? ""); return `wrote ${a.path} (${(a.content || "").length} bytes)`; }
     if (name === "edit_file") { const f = safe(a.path); const cur = readFileSync(f, "utf8"); if (!cur.includes(a.old)) return `ERROR: 'old' not found in ${a.path}`; writeFileSync(f, cur.replace(a.old, a.new)); return `edited ${a.path}`; }

@@ -32,6 +32,7 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
 import { TASKS } from "./tasks.mjs";
+import { sandboxPath } from "./sandbox-path.mjs";
 import { waitForBudget } from "./turn-budget.mjs";
 
 const args = process.argv.slice(2);
@@ -94,7 +95,7 @@ function execTool(name, a, sandbox, cid) {
       const out = `exit=${r.status ?? "timeout/null"}\n${(r.stdout || "")}${r.stderr ? "\n[stderr]\n" + r.stderr : ""}`;
       return out.slice(0, 4000);
     }
-    const safe = (p) => { const full = join(sandbox, p ?? ""); if (!full.startsWith(sandbox)) throw new Error("path escapes sandbox"); return full; };
+    const safe = (p) => sandboxPath(sandbox, p);
     if (name === "read_file") return readFileSync(safe(a.path), "utf8").slice(0, 6000);
     if (name === "write_file") { const f = safe(a.path); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, a.content ?? ""); return `wrote ${a.path} (${(a.content || "").length} bytes)`; }
     if (name === "edit_file") {
