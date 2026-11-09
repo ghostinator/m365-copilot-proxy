@@ -1,7 +1,7 @@
 # m365-copilot-proxy
 
 October 26 research follow-up: [verified parser fixes, real local Pi CRUD,
-cancellation/context checks and a bounded DeepWork route probe](docs/research-verification-2026-10-26.md).
+cancellation/context checks and a bounded DeepWork route probe](docs/research/research-verification-2026-10-26.md).
 The probe does not add a public DeepWork model ID or change defaults.
 
 Client integration work adds [Responses and Messages API adapters, strict tool
@@ -41,14 +41,12 @@ New: export **all matching history** as streamed JSON/CSV, create verified onlin
 SQLite backups, and prepare an explicit offline restore with a safety snapshot.
 History and backup retention remain unlimited. See [history management](docs/history-management.md).
 
-
 New: **Settings** can create, rename and revoke application keys, configure Windows
 sign-in startup, and restart after active work finishes. Unlock management with an
 administrator password after one-time host-authorized setup. Application keys
 remain optional. **Requests** adds error-category/UUID filters and a redacted
 saved-page JSON export; **Errors** groups failures across matching history.
 See [dashboard management](docs/dashboard-operations.md).
-
 
 This fork adds a tabbed operations dashboard, persistent activity/error history,
 model capability checks, portable runtime packaging and Windows sign-in startup
@@ -71,20 +69,10 @@ archive explicitly built from this fork to get these features.
 | Linux startup | Private systemd user units, readiness-aware start, bounded failure restarts, graceful stop and uninstall preserving account state. |
 | Client profiles | Named-key default models, existing per-key usage and opt-in round-robin admission for waiting clients. |
 
-> **Screenshot to add — updates:** Settings → Managed updates & rollback with
-> release notes, staged version, readiness status and rollback availability. Use
-> synthetic state and clear credentials before capture.
->
-> **Screenshot to add — profiles:** Settings → Application profiles with example
-> key labels and model defaults, plus Clients showing their usage. Never show tokens.
->
-> **Screenshot to add — chart:** Overview → Chat performance with time/unit axes,
-> numbered ticks and a focused bar showing the exact interval/value. Use synthetic traffic.
-
 Start from source:
 
 ```sh
-git clone --branch feat/unified-activity-operations https://github.com/ghostinator/m365-copilot-proxy.git
+git clone https://github.com/ghostinator/m365-copilot-proxy.git
 cd m365-copilot-proxy
 pnpm install
 pnpm build
@@ -116,10 +104,14 @@ Results are kept independently per check type. Request failures also appear in
 
 - [Dashboard, filters, tests and troubleshooting](docs/dashboard.md)
 - [Install, configure, operate, update and roll back](docs/operations.md)
+- [Configuration reference: every environment variable](docs/configuration.md)
+- [Security model](docs/security.md) and [Windows boot-time service](docs/windows-service.md)
+- [Staying in sync with upstream](docs/upgrading-from-upstream.md)
+- Research logs, dated validation reports and evidence live in [docs/research/](docs/research/)
 - [Logging, diagnostic limits and privacy](docs/logging.md)
 - [SQLite storage, migration, retention and backups](docs/activity-database.md)
 - [Implemented features and remaining roadmap](docs/roadmap.md)
-- [Validation evidence](docs/dashboard-capabilities-validation-2026-10-25.md)
+- [Validation evidence](docs/research/dashboard-capabilities-validation-2026-10-25.md)
 
 ### Dashboard screenshots
 
@@ -140,7 +132,7 @@ are included for future updates.
 
 M365 Copilot uses a SignalR WebSocket protocol, not the OpenAI API. This project translates between the two:
 
-1. **Standalone proxy** — HTTP server with `/v1/chat/completions` and `/v1/models` endpoints. Works with any OpenAI-compatible client (pi, OpenClaw, etc.).
+1. **Standalone proxy** — HTTP server exposing `/v1/chat/completions`, `/v1/responses` and `/v1/messages` (Anthropic Messages), plus `/v1/models`, health probes (`/health`, `/health/live`, `/health/ready`), the operator dashboard (`/dashboard`) and operator APIs under `/v1/proxy/*`. Works with any OpenAI- or Anthropic-compatible client (pi, OpenClaw, etc.).
 2. **OpenClaw plugin** — Config generator + setup CLI for OpenClaw's provider system.
 
 ### Tool calling
@@ -163,18 +155,18 @@ it scored 0/5 on real agentic tasks; see [hypotheses §9](docs/hypotheses.md)):
 - **Reliability depends on model routing + the fenced/shell framing** —
   routing is model/account-specific: some routes use the agent, while Claude and GPT-6 routes often work agent-less. See [prompting findings](docs/prompt-engineering.md) and the model notes below
 
-**Browser evidence update (October 26, 2026):** the [settings capture](docs/browser-settings-2026-10-26.md)
-and [explicit model/tool comparison](docs/browser-model-tools-2026-10-26.md) found
+**Browser evidence update (October 26, 2026):** the [settings capture](docs/research/browser-settings-2026-10-26.md)
+and [explicit model/tool comparison](docs/research/browser-model-tools-2026-10-26.md) found
 remote sandbox CRUD on three models, but no measured tool-cooperation benefit from
 turning protection off. Manual relay cooperation did not establish proxy compatibility:
 the initial probe used the wrong argument format. Local-client CRUD and DeepWork
 proxy support remain unverified. See the [next checks](docs/research-follow-up.md).
-An [offline parser follow-up](docs/parser-boundaries-2026-10-26.md) found typed-argument
+An [offline parser follow-up](docs/research/parser-boundaries-2026-10-26.md) found typed-argument
 conversion concerns; fixes and actual-client impact remain unverified.
-The [handler follow-up](docs/handler-contract-2026-10-26.md) confirms those shapes
-reach JSON/SSE callers. The bare API exposes Chat Completions; its tested
-Responses/Messages endpoints returned 404. Clients needing those protocols require
-a compatible mode or adapter; recognizing their requests in history is not support.
+The [handler follow-up](docs/research/handler-contract-2026-10-26.md) confirms those shapes
+reach JSON/SSE callers. The current server exposes Chat Completions, Responses and
+Messages (`docs/client-api-adapters.md`); the 404 for Responses/Messages recorded in
+the October 26 reports describes the earlier baseline they tested, not HEAD.
 
 ### Agent mode
 
@@ -362,7 +354,7 @@ uploads them to M365 the way the web client does.
 
 Then run pi (use `gpt-5.5-think-deeper` — the reliable tool-calling model — and keep the
 toolset lean; M365 "disengages" on very large tool payloads, see
-[docs/m365-copilot-api.md](docs/m365-copilot-api.md#the-disengaged-filter)):
+[docs/m365-copilot-api.md](docs/m365-copilot-api.md#9-the-disengaged-filter)):
 
 ```sh
 pi --models "gpt-5.5-think-deeper" -p --tools read,list,edit,write "your task"
@@ -852,7 +844,7 @@ node scripts/verify-release.mjs <release-directory>  # Verify hashes and isolate
 
 ## Known limitations
 
-- **M365 "disengages" on large tool payloads** — heavy agent harnesses (e.g. opencode's ~15-tool prompt) get empty `Disengaged` responses. Keep the toolset lean (this is why [pi](https://pi.dev/) works well). A heavy harness can be trimmed to fit, though opencode in particular needs that done in the proxy rather than through its own config, and its tool count has since dropped — see [docs/m365-copilot-api.md](docs/m365-copilot-api.md#the-disengaged-filter).
+- **M365 "disengages" on large tool payloads** — heavy agent harnesses (e.g. opencode's ~15-tool prompt) get empty `Disengaged` responses. Keep the toolset lean (this is why [pi](https://pi.dev/) works well). A heavy harness can be trimmed to fit, though opencode in particular needs that done in the proxy rather than through its own config, and its tool count has since dropped — see [docs/m365-copilot-api.md](docs/m365-copilot-api.md#9-the-disengaged-filter).
 - Tool calling is prompt-emulated, not native function calling. Model/account-specific routing and framing determine whether an agent or agent-less route works; check the current model notes and real harness evidence
 - The `think-deeper` / `*_Reasoning` models take 10-30s per response
 - Hard quota of ~600 messages **per conversation** (mitigated by session reuse + delta sends)
@@ -866,89 +858,4 @@ node scripts/verify-release.mjs <release-directory>  # Verify hashes and isolate
 credentials, on your own account, and that's between you and your tenant's
 acceptable-use policy.
 
-### Dashboard analytics
-
-Overview now includes filtered chat performance charts and exact response p50/p95.
-Expand recent or saved requests to inspect timing, retries, fallback routes and
-persisted phase timelines. Models includes paged test history, evidence and
-per-check sample summaries, with previous-result comparisons. Tests remain
-manually requested. Missing historical timings are labeled unknown.
-**Models → Observed model reliability** compares application chat outcomes by requested/served route, with previous-period rates, sample counts, latency and time intervals. It uses saved traffic and sends no model probes.
-
-**Opt-in alerts** monitor sustained chat failures, throttling, sign-in recovery and history-storage problems in the background. Enable them with operator access in Settings; inspect and acknowledge incidents in Errors. No external notification destination or model probe is enabled automatically.
-
-**Storage planning and optional metrics:** Overview estimates activity growth from observed volume and logical SQLite density, shows shared filesystem capacity, and counts activity/operations databases, backups and logs. Settings offers an optional sustained low-free-space threshold (MiB; 0 = off), routed through storage alerts. An opt-in Prometheus endpoint exposes fixed operational labels without client or application identities. See [observability setup and limitations](docs/observability.md). Retention stays unlimited.
-
-See the [dashboard guide](docs/dashboard.md) and [feature roadmap](docs/roadmap.md).
-
-New analytics views use synthetic documentation data, not live model evaluations:
-
-![Chat performance charts](docs/images/dashboard-performance.jpg)
-![Request timeline inspector](docs/images/dashboard-request-inspector.jpg)
-![Model check history](docs/images/dashboard-check-history.jpg)
-
-### Application keys and one request list (0.9.0)
-
-Create separate optional keys with `m365-proxy keys create "Application name"`.
-Labels appear in Requests and Clients, so applications sharing an IP remain
-distinguishable. Tokens are shown once; only digests are kept privately. Explicit
-required mode, revocation and renaming apply without restarting. See the
-[application-key guide](docs/api-keys.md).
-
-Requests now combines live queue activity and persistent history in one scrollable
-list, with 20/50/100 saved rows per page and full-history type/application filters.
-
-Named-key settings (synthetic documentation data):
-
-![Application API keys and optional access mode](docs/images/dashboard-application-keys.jpg)
-
-<!-- Screenshot placeholder: Models > Observed model reliability, with Last 7 days
-selected. Capture the requested-to-served route table (including sample counts,
-previous-period rates and latency), success-rate chart and expanded interval data.
-Use synthetic/demo data; keep operator grants and application tokens out of view. -->
-
-> **Screenshot to add — alerts:** Capture Settings → Opt-in alerts with the rule
-> thresholds visible, then Errors → Alert center showing a synthetic active
-> incident, acknowledgement and recovery events. Keep operator/application tokens
-> out of view. Also capture Models → Observed model reliability with a rolling
-> time range, requested/served routes, sample counts and expanded chart intervals.
-
-> **Screenshot to add — storage/metrics:** Capture Overview → Storage planning with the activity/operations/backups/logs footprint, sample coverage and estimated growth; capture Settings → Opt-in alerts showing the low-free-space field and Prometheus metrics status. No tokens.
-
-Settings → **Notification delivery** now supports multiple named SMTP, Postal, SendGrid, ntfy and generic/Slack/Teams webhook destinations, preview, explicit tests and a durable bounded-retry queue. Saves are disabled; no production destination is configured by this release. See [setup, privacy and delivery guarantees](docs/notification-delivery.md). Postal and SendGrid direct APIs support private provider credentials and acceptance checks.
-
-> **Screenshot to add — delivery:** Capture a synthetic disabled destination, preview and saved delivery history in Settings → Notification delivery. Clear all SMTP, recipient, URL and token inputs first.
-
-Administrator password sign-in supports remote management after one-time setup.
-See [operator setup and recovery](docs/dashboard-operations.md#administrator-password-0180).
-Portable Windows archives include `m365-proxy.cmd`; no developer environment is required.
-
-Settings now highlights **Add a notification destination** at the top, with a
-separate creation form before saved-destination controls. **History backups &
-recovery** can download a selected verified SQLite snapshot directly to your browser.
-See [backup download scope](docs/history-management.md#download-a-verified-backup-0190).
-
-Settings → **Scheduled history backups** supports opt-in hourly, 6/12/24-hour or
-weekly verified snapshots with persistent run history. One overdue run catches up
-after downtime; backups are never deleted automatically. See [scheduling](docs/history-management.md#scheduled-backups-0200).
-
-
-**Per-model alerts (0.22.0):** Settings → Opt-in alerts can monitor up to ten requested
-model IDs with independent failure/throttling thresholds. Incidents identify the model,
-persist across restarts, and use existing destination routing. Low traffic is unknown,
-not recovery; no model tests run automatically. Existing configurations have no model
-rules. See [setup, scope and migration details](docs/dashboard-operations.md#per-model-alert-rules-0220).
-
-> **Screenshot to add — model alerts:** Capture Settings → Opt-in alerts → Per-model
-> alerts with an example row; capture Errors → Alert center with model-scoped incidents.
-> Use synthetic data and omit credentials.
-
-
-**Measured storage history (0.23.0):** Overview charts hourly activity/operations,
-backup and log file sizes with selectable ranges and a measurement table. Samples
-persist indefinitely and collect with the dashboard closed. Partial scans and gaps
-are explicit; older sizes cannot be reconstructed. See [storage history details](docs/observability.md#measured-storage-history-0230).
-
-> **Screenshot to add — measured storage:** Capture Overview → Measured storage history
-> after at least two complete readings, with the range selector, legend, measured change
-> and expanded measurement table. Use synthetic data if sharing publicly.
+Feature-by-feature release notes: [docs/feature-history.md](docs/feature-history.md).

@@ -56,7 +56,7 @@ in this probe were strings only; no corresponding file was opened or executed.
 
 ## Source-confirmed mechanisms
 
-In [fenced.ts](../packages/core/src/fenced.ts):
+In [fenced.ts](../../packages/core/src/fenced.ts):
 
 1. `deriveFencedSpec` makes a lone parameter the body regardless of its declared
    type. `parseFencedInner` assigns that body directly from the remaining text.
@@ -123,5 +123,5 @@ tool-reliability gain. Preserve valid string-array shorthand, file-body whitespa
 nested fences, empty files, YAML block values and the unclosed-fence safeguard.
 Do not weaken malformed-input handling just to increase tool-call counts.
 
-See the [prioritized research checklist](research-follow-up.md). No fix, model
+See the [prioritized research checklist](../research-follow-up.md). No fix, model
 mapping, live-client test or new capability is claimed by this report.

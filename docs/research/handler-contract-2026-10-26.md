@@ -111,7 +111,7 @@ or client configuration changed in this investigation.
 
 ## What remains
 
-At this phase, the [research checklist](research-follow-up.md) still required real local-client
+At this phase, the [research checklist](../research-follow-up.md) still required real local-client
 CRUD with generated templates and exact parsed arguments, focused type-preservation
 fixes/regressions, remote execution-result fixture coverage, and live context/route
 checks. Verify the chosen client's actual protocol before spending model quota.

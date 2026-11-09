@@ -2,7 +2,7 @@
 
 Guidance for AI agents (and humans) working in this repo.
 
-October 26 research status: [implementation/live verification](docs/research-verification-2026-10-26.md)
+October 26 research status: [implementation/live verification](docs/research/research-verification-2026-10-26.md)
 records parser and cursor-preview fixes, real Pi CRUD, Stop/history recovery,
 fresh-nonce context checks and a bounded test-only DeepWork route. Preserve their
 scope: one account/task is not a model ranking or universal entitlement proof.
@@ -28,20 +28,20 @@ levers, the confirmed dead-ends, and the A/B scoreboard. Read it before tinkerin
 with framing/format.
 
 **October 26 browser research:** read both the
-[settings study](docs/browser-settings-2026-10-26.md) and
-[model/tool follow-up](docs/browser-model-tools-2026-10-26.md) before citing their
+[settings study](docs/research/browser-settings-2026-10-26.md) and
+[model/tool follow-up](docs/research/browser-model-tools-2026-10-26.md) before citing their
 findings. The custom-header relay probe was not proxy-compatible; remote sandbox
 CRUD is not local-client CRUD. Keep the reports' sample-size/context limits and
 the [unchecked follow-ups](docs/research-follow-up.md) when drawing conclusions.
 These browser samples do not replace real-pi benchmarks.
-The [offline parser follow-up](docs/parser-boundaries-2026-10-26.md) separately
+The [offline parser follow-up](docs/research/parser-boundaries-2026-10-26.md) separately
 records typed-argument concerns and intentional rejection controls; no fix or
 actual-client validation has landed. Do not conflate them with the custom-header
 probe mistake or declare all malformed input recoverable.
-The [handler/client-surface follow-up](docs/handler-contract-2026-10-26.md) confirms
+The [handler/client-surface follow-up](docs/research/handler-contract-2026-10-26.md) confirms
 API egress mismatches after rebuilding the libraries and records bounded offline
-lifecycle/API checks. It does not validate a deployed client, add protocol adapters,
-or fix the parser. Verify the client's actual wire API before a live model sweep.
+lifecycle/API checks. It does not validate a deployed client or fix the parser. (Its
+Responses/Messages 404 describes the earlier baseline; HEAD ships both routes.) Verify the client's actual wire API before a live model sweep.
 
 **Where findings graduate to.** `docs/hypotheses.md` is the *messy, in-progress*
 layer. Once a finding is **decently conclusive** (real evidence, not n=1 noise),
@@ -167,9 +167,10 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   `msal-cache.json`. **This data dir keeps the legacy `opencode-m365` name** — do not
   rename it or you orphan working credentials.
 - Set `M365_DEBUG=1` to log to `~/.config/opencode-m365/debug.log` (`M365_LOG_FILE` renames it and
-  `M365_FRAME_DIR` moves the `M365_DUMP_FRAMES` dumps, both relative to that directory). There is **no
-  interactive login** — auth is silent-refresh → automated (secrets.json) → fail loudly.
-  A headless host / second PC never opens a browser tab or hangs on a paste-the-URL prompt.
+  `M365_FRAME_DIR` moves the `M365_DUMP_FRAMES` dumps, both relative to that directory). Interactive
+  login is opt-in only: auth is silent-refresh → automated (secrets.json) → fail loudly, and a
+  visible-browser sign-in happens only with `M365_ENABLE_INTERACTIVE_APPROVAL=1` (never on a
+  headless host / second PC, which must not open a tab or hang on a prompt).
 - **Mind the quota**: ~600 messages **per conversation**, plus account-level throttling.
   Don't burn it on loops. A "rate limited / empty response" is often actually a
   `Disengaged` refusal (see the API doc), not throttling.
@@ -356,7 +357,7 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
 ## Verifying changes end-to-end
 
 ```sh
-# proxy smoke + tool call + multiturn (run unsandboxed, inside nix develop):
+# proxy smoke + tool call + multiturn. This uses the real, paid work account: run it only with the user's explicit approval for that run, unsandboxed, inside nix develop:
 nix develop --command bash -c 'M365_DEBUG=1 node scripts/proxy-verify.mjs --tools --multiturn --model=claude-sonnet'
 ```
 

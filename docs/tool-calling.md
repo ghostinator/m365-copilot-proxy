@@ -1,6 +1,6 @@
 # Tool Calling Contract
 
-October 26 [verification](research-verification-2026-10-26.md) records schema-typed
+October 26 [verification](research/research-verification-2026-10-26.md) records schema-typed
 body/object-header fixes, malformed-JSON rejection and real Pi local CRUD. Tool
 execution happens in the caller's harness; native Copilot sandbox results remain
 distinct. Clients still validate arguments and need a supported HTTP protocol.
@@ -10,7 +10,7 @@ This proxy translates OpenAI-compatible tool calls to/from M365 Copilot. Because
 ## Output Contract
 
 Tool calls are **fenced** (Markdown code blocks) — the JSON `{"tool":...}` format
-was removed (it scored 0/5 on real agentic tasks; see [hypotheses §9](./hypotheses.md)).
+was removed (it scored 0/5 on real agentic tasks; see [hypotheses §9](hypotheses.md)).
 A tool call is a code fence whose info-string is the tool name:
 
 ```
@@ -27,7 +27,7 @@ aider-style `SEARCH/REPLACE` diff.
 demand but *will* reflexively write a ` ```bash ` block. When the toolset includes a shell
 tool (`bash`/`shell`/`run`/`run_command`/… — any name), the proxy injects "do the whole step
 by writing one ` ```bash ` block" framing and routes that block to the shell tool. This is
-what turns 0/5 into real multi-turn loops. See [hypotheses §9 F12](./hypotheses.md).
+what turns 0/5 into real multi-turn loops. See [hypotheses §9 F12](hypotheses.md).
 
 ### Grading a tool call (October 26, 2026)
 
@@ -37,22 +37,22 @@ tools)`, and validate the complete arguments before executing it. A read_file to
 whose only parameter is path uses the path as its body, as in the example above.
 Adding `path:` would become part of the filename for that schema.
 
-The [browser model comparison](browser-model-tools-2026-10-26.md) demonstrated this
+The [browser model comparison](research/browser-model-tools-2026-10-26.md) demonstrated this
 probe-design mismatch: four manual relay reads worked after the relay interpreted
 the header, but did not produce correct paths under the proxy parser. Remote
 CodeInterpreter/BashExecutor CRUD is separate evidence about Microsoft's sandbox;
-it does not prove local harness execution. The [earlier settings report](browser-settings-2026-10-26.md)
+it does not prove local harness execution. The [earlier settings report](research/browser-settings-2026-10-26.md)
 also measured code formatting, not local tool success. No default was changed on
 the strength of these browser results.
 
-The subsequent [offline parser probe](parser-boundaries-2026-10-26.md) also found
+The subsequent [offline parser probe](research/parser-boundaries-2026-10-26.md) also found
 that non-string bodies and inline object headers could remain strings, while an
 incomplete JSON object-item array could become an array containing raw text.
 These are separate parser/schema concerns, not evidence of a model's inability to
 use tools. Valid YAML arrays/objects and file-body whitespace controls passed;
 unclosed fences without an end marker are intentionally rejected. Fixes and real
 client impact remain unverified.
-The [rebuilt-handler follow-up](handler-contract-2026-10-26.md) now confirms these
+The [rebuilt-handler follow-up](research/handler-contract-2026-10-26.md) now confirms these
 shapes reach both JSON and SSE callers. HTTP 200 and finish_reason tool_calls do
 not establish schema-valid arguments. Specific client validation/execution still
 needs an actual harness test; no implementation fix was made.
@@ -93,8 +93,8 @@ On routes that use it, an auto-created Copilot Studio agent carries tool-calling
 instructions in its **server-side** system prompt. This was necessary on the early
 GPT/magic route; it is not a universal prerequisite. Exact-tone/account rules decide
 whether to attach it, and several Claude/GPT-6 routes deliberately run agent-less.
-See [m365-copilot-api.md](./m365-copilot-api.md) and
-[prompt-engineering.md](./prompt-engineering.md) before changing those rules.
+See [m365-copilot-api.md](m365-copilot-api.md) and
+[prompt-engineering.md](prompt-engineering.md) before changing those rules.
 
 These instructions are baked in at agent-creation time and can't be cheaply updated in
 place, so the agent is **versioned by name**: it's called `m365-tool-agent-<hash>`, where

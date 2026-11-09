@@ -1,6 +1,6 @@
 # The M365 Copilot API — field notes from reverse engineering
 
-October 26 [implementation/live follow-up](research-verification-2026-10-26.md):
+October 26 [implementation/live follow-up](research/research-verification-2026-10-26.md):
 Chathub accepted literal `DeepWork` on this account's included scenario through
 the rebuilt proxy handler, with a successful local read/result loop (two turns,
 no metering field). A rejected invented-tone control distinguishes acceptance
@@ -206,12 +206,12 @@ reasoning, Experimental). No separate reasoning-effort field was observed in the
 compared StreamHub chatStreamRequest messages. These values are not a declaration
 that the proxy validator/Chathub route supports them or that DeepWork identifies a
 particular model. Do not replace the versioned aliases below based on UI labels.
-See the [settings capture](browser-settings-2026-10-26.md) and
-[model/tool follow-up](browser-model-tools-2026-10-26.md).
+See the [settings capture](research/browser-settings-2026-10-26.md) and
+[model/tool follow-up](research/browser-model-tools-2026-10-26.md).
 Local argument decoding is a separate layer: the later
-[offline parser probe](parser-boundaries-2026-10-26.md) identified type-conversion
+[offline parser probe](research/parser-boundaries-2026-10-26.md) identified type-conversion
 concerns without adding wire-protocol evidence or proving any model route.
-The [handler follow-up](handler-contract-2026-10-26.md) confirms the mismatches in
+The [handler follow-up](research/handler-contract-2026-10-26.md) confirms the mismatches in
 local JSON/SSE output. Its bare fetch-app Responses/Messages 404 checks are about
 client API compatibility, not the upstream Copilot tone or license.
 
@@ -408,7 +408,7 @@ Two `Progress` shapes are worth reading rather than skipping, both first seen on
 
 ### First-party execution-result observations (October 26, 2026)
 
-The [browser studies](browser-model-tools-2026-10-26.md) observed StreamHub
+The [browser studies](research/browser-model-tools-2026-10-26.md) observed StreamHub
 `type:2` items with `item.type: message_part` and messages under
 `item.argument.messages`. In that transport, type 2 alone is not an end-of-turn
 test. GPT execution results used CodeInterpreter/GeneratedCode messages, while
@@ -447,7 +447,7 @@ Notes:
 **Different browser transport, same UI action (October 26, n=1):** cancelling a
 stalled StreamHub probe sent `type:2` with
 `item:{type:"stop",topicId:...,turnId:...,reason:"ClientRequested"}`. This is
-[browser evidence](browser-model-tools-2026-10-26.md#cancellation-observation), not a
+[browser evidence](research/browser-model-tools-2026-10-26.md#cancellation-observation), not a
 verified replacement for the Chathub Stop invocation above. The stalled turn had
 no explicit throttle result and is excluded from model success/failure counts.
 
@@ -463,7 +463,7 @@ filters ([policy documentation](https://learn.microsoft.com/en-us/microsoft-365/
 Work IQ off reset the browser conversation, removed gpts and
 message.clientPreferences.executionControls from the observed request, and changed
 the options list from 80 to 71 entries (including duplicates). Remote execution
-still worked. These are [browser routing observations](browser-settings-2026-10-26.md),
+still worked. These are [browser routing observations](research/browser-settings-2026-10-26.md),
 not implemented proxy options or a local coding-loop benchmark.
 
 ### `type:2` stream item — the conversation summary

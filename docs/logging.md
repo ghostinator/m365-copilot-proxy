@@ -1,6 +1,6 @@
 # Logging and diagnostics
 
-The October 26 [live follow-up](research-verification-2026-10-26.md) used private
+The October 26 [live follow-up](research/research-verification-2026-10-26.md) used private
 frame dumps to confirm Chathub cancellation and diagnose duplicated preview text.
 Native execution fixtures cover both interpreter and BashExecutor result shapes;
 these do not represent local harness success. Raw dumps must not be committed.
@@ -60,8 +60,8 @@ do not put them in Git or publish them as screenshots. Turn off research flags
 after collecting the evidence you need. See [protocol investigation](m365-copilot-api.md)
 before changing protocol behavior.
 
-The October 26 [settings capture](browser-settings-2026-10-26.md) and
-[model/tool comparison](browser-model-tools-2026-10-26.md) used a separate browser
+The October 26 [settings capture](research/browser-settings-2026-10-26.md) and
+[model/tool comparison](research/browser-model-tools-2026-10-26.md) used a separate browser
 recorder; only selected sanitized evidence was saved in those reports. Do not
 assume its in-memory raw capture is durable. Keep browser StreamHub and proxy
 Chathub frames distinct when comparing requests or Stop actions. A successful

@@ -1,6 +1,6 @@
 # Prompt-engineering M365 Copilot into tool-calling
 
-October 26 [live verification](research-verification-2026-10-26.md): shipped framing
+October 26 [live verification](research/research-verification-2026-10-26.md): shipped framing
 and parsing completed a local Pi CRUD task on included Sonnet. A test-only DeepWork
 tone substitution completed a local read/result loop; n=1 is not a framing/model benchmark.
 
@@ -255,8 +255,8 @@ M365_NO_CONFAB_RETRY=1 ARMS="default retag relay default" MODEL=claude-sonnet-5 
 
 ### October 26, 2026 — browser evidence and validation boundaries
 
-The [settings capture](browser-settings-2026-10-26.md) and later
-[model/tool comparison](browser-model-tools-2026-10-26.md) are browser studies,
+The [settings capture](research/browser-settings-2026-10-26.md) and later
+[model/tool comparison](research/browser-model-tools-2026-10-26.md) are browser studies,
 not replacements for the historical pi/bench scoreboards above. Three models
 performed remote sandbox CRUD with protection on/off; no tool-cooperation benefit
 from disabling protection was measured. Sonnet 5 refused the external protocol in
@@ -273,11 +273,11 @@ body. Four manual relay successes therefore did not establish valid proxy calls.
 The corrected-format GPT retest stalled and remains inconclusive. See the
 [prioritized follow-ups](research-follow-up.md).
 
-The [offline boundary follow-up](parser-boundaries-2026-10-26.md) found independent
+The [offline boundary follow-up](research/parser-boundaries-2026-10-26.md) found independent
 typed-argument conversion concerns in the existing parser. Assess those before
 blaming model/framing compliance for a client rejecting an argument. The
 unclosed-fence rejection is intentional, and no parser fix has landed in this study.
-The [rebuilt-handler investigation](handler-contract-2026-10-26.md) confirmed those
+The [rebuilt-handler investigation](research/handler-contract-2026-10-26.md) confirmed those
 argument shapes reach JSON/SSE API callers; 192 existing selected tests still pass.
 Check the declared API protocol as well as model/framing before grading a client.
 

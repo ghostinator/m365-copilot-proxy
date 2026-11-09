@@ -167,7 +167,7 @@ Native Windows Node/Pi/Git Bash were used because Nix is absent on this machine.
 The installed proxy was not replaced. Test servers and fixtures were owned by
 the probes; the existing MSAL cache was referenced without copying credentials.
 
-All five bounded investigations in the [research checklist](research-follow-up.md)
+All five bounded investigations in the [research checklist](../research-follow-up.md)
 now have recorded outcomes. Broader model/account replications, separate reasoning
 effort, new API adapters and a released DeepWork model ID remain unimplemented.
 An independent read-only review of the scoped source, tests, probes and claims

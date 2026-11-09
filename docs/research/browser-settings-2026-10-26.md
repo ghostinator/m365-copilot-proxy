@@ -7,9 +7,9 @@ This report preserves the initial browser-only phase and its original limitation
 This report covers the initial 11-turn phase; the later report covers a separate
 20-turn phase and the external-tool probe correction. Formatting/remote execution
 successes here do not establish local-client CRUD or proxy support for DeepWork.
-The canonical [protocol notes](m365-copilot-api.md),
-[tool-call grading rules](tool-calling.md#grading-a-tool-call-october-26-2026), and
-[next checks](research-follow-up.md) incorporate both reports with those limits.
+The canonical [protocol notes](../m365-copilot-api.md),
+[tool-call grading rules](../tool-calling.md#grading-a-tool-call-october-26-2026), and
+[next checks](../research-follow-up.md) incorporate both reports with those limits.
 An additional [offline parser investigation](parser-boundaries-2026-10-26.md)
 documents typed-argument concerns; it adds no live turns or local-client validation.
 

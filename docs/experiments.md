@@ -28,7 +28,7 @@ conditions and fresh nonces. DeepWork substitutes a literal wire tone only insid
 the probe, rejects an invented-tone control, limits upstream sends and validates
 a real local read/result loop. It does not install a model mapping.
 
-Read [the measured outcomes and corrected probes](research-verification-2026-10-26.md)
+Read [the measured outcomes and corrected probes](research/research-verification-2026-10-26.md)
 before interpreting a failure. HTTP-200 alone is insufficient; exact values,
 independent file checks, Stop evidence and the final result must agree.
 
@@ -261,7 +261,7 @@ powershell -NoProfile -File scripts/test-windows-install.ps1 -ReleaseDirectory <
 These checks use temporary state and explicit local auth fixtures, not M365 chat.
 `scripts/test-windows-service.ps1` additionally registers a uniquely named temporary
 sign-in task with a fake local server, tests restart/stop, then removes the task.
-See [verification](fix-verification-2026-10-24.md) and [operations](operations.md).
+See [verification](research/fix-verification-2026-10-24.md) and [operations](operations.md).
 
 1. State the hypothesis + falsification criterion in `hypotheses.md`.
 2. Add a runnable recipe here (commands + readout + cost).
@@ -498,7 +498,7 @@ There is no production due-time override, automatic enablement or M365 request.
 
 ## First-party browser settings comparison (October 26, 2026)
 
-See [`browser-settings-2026-10-26.md`](browser-settings-2026-10-26.md) for exact
+See [`browser-settings-2026-10-26.md`](research/browser-settings-2026-10-26.md) for exact
 prompts, case order, falsification criteria, selected wire evidence and results.
 
 1. Connect Playwright/Chrome DevTools MCP to the same dedicated, signed-in browser.
@@ -521,7 +521,7 @@ Do not publish raw credentials, tenant identifiers or unrelated conversation dat
 
 ## Explicit model/protection/tool matrix (October 26, 2026)
 
-[`browser-model-tools-2026-10-26.md`](browser-model-tools-2026-10-26.md) records
+[`browser-model-tools-2026-10-26.md`](research/browser-model-tools-2026-10-26.md) records
 the exact remote CRUD prompt, six conditions, shipped-framing follow-ups and an
 important correction to the custom external-read probe.
 
@@ -539,7 +539,7 @@ Use normal/temporary context as an explicit separate condition. Pace fresh chats
 stop on quota/transport trouble, and restore the initial settings. Do not count
 stalled turns or manually repaired arguments as successful proxy/harness calls.
 
-Read this as a follow-up to the separate [settings capture](browser-settings-2026-10-26.md),
+Read this as a follow-up to the separate [settings capture](research/browser-settings-2026-10-26.md),
 not a replacement for its 11-turn record or historical harness benchmarks. The
 updated [tool-call contract](tool-calling.md#grading-a-tool-call-october-26-2026)
 defines the grading boundary; the [research checklist](research-follow-up.md)
@@ -547,7 +547,7 @@ orders the remaining local-client, parser, telemetry, context and DeepWork check
 
 ## Offline parser boundaries (October 26, 2026)
 
-The [18-case report](parser-boundaries-2026-10-26.md) contains a minimal PowerShell/
+The [18-case report](research/parser-boundaries-2026-10-26.md) contains a minimal PowerShell/
 Node command reproducing typed-body, inline object-header and malformed-array
 observations against the existing core dist. It needs no auth or network and does
 not execute returned tool calls. The probes did not rebuild dist or run the full
@@ -565,7 +565,7 @@ for implementation/client checks that remain incomplete.
 node scripts/offline-handler-contract-probe.mjs
 ```
 
-See [handler-contract-2026-10-26.md](handler-contract-2026-10-26.md). After rebuilding
+See [handler-contract-2026-10-26.md](research/handler-contract-2026-10-26.md). After rebuilding
 core/proxy-lib, six scripted replies through JSON/SSE produced twelve responses:
 six controls compatible, six problematic argument outputs still emitted as tool
 calls. The script isolates account paths, scripts the model session, guards external

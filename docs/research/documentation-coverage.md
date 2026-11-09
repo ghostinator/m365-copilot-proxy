@@ -56,12 +56,12 @@ changed for documentation capture.
 
 ## Dashboard operations (0.10.0)
 
-[Dashboard management](dashboard-operations.md) covers operator grants, one-time key creation, grouped errors, combined filters, scoped exports, sign-in startup and restart/recovery limits.
+[Dashboard management](../dashboard-operations.md) covers operator grants, one-time key creation, grouped errors, combined filters, scoped exports, sign-in startup and restart/recovery limits.
 
 
 ## History management (0.11.0)
 
-[History management](history-management.md) covers full-history JSON/CSV exports, private online backups, integrity/checksum verification, explicit stopped-host restore, safety backups and maintenance recovery. Retention remains unlimited.
+[History management](../history-management.md) covers full-history JSON/CSV exports, private online backups, integrity/checksum verification, explicit stopped-host restore, safety backups and maintenance recovery. Retention remains unlimited.
 
 ## Browser research reconciliation (October 26, 2026)
 
@@ -80,7 +80,7 @@ changed for documentation capture.
   tool-calling.md and logging.md. Historical bench and offline dashboard validation
   remain scoped to their recorded dates; browser results do not supersede them.
 - Unverified local-client behavior, context isolation, frame decoding and DeepWork
-  support are tracked in the [research follow-up checklist](research-follow-up.md).
+  support are tracked in the [research follow-up checklist](../research-follow-up.md).
 
 The initial browser documentation changes introduced no runtime feature or test
 result. Later parser/session fixes, regression tests and live probes are recorded

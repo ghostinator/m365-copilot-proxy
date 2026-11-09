@@ -2,7 +2,7 @@
 
 ## October 26 implementation/live follow-up
 
-Evidence and sample sizes: [research verification](research-verification-2026-10-26.md).
+Evidence and sample sizes: [research verification](research/research-verification-2026-10-26.md).
 The earlier same-day sections below preserve their pre-fix observations.
 
 - **H-TYPED-CONTRACT:** schema-typed bodies/object headers survive the handler.
@@ -363,7 +363,7 @@ email matches a stale hidden `loginfmt` and derails the flow (cost 3 debug cycle
 
 ## 10. June 25 2026 — framing A/B sweep (rested account) + a benign task that always Disengages
 
-Overnight A/B on the long-rested `ao@re-zip.com` account (≈2 weeks idle → **zero
+Overnight A/B on the long-rested `<work-account-upn>` account (≈2 weeks idle → **zero
 thread-rate throttle all night**; every single ERROR was a content-filter Disengaged,
 F13 not implicated even once). Persistent proxy, `magic` tone + declarative tool agent,
 fenced shell-routing. Orchestrator `scripts/bench/overnight-sweep.sh` rotates BOTH
@@ -763,7 +763,7 @@ don't fully close — the honest ceiling of the prompt-emulated path. (i) is F17
 ## 9. June 14 2026 — agentic tool-use SOLVED via shell-routing (bench 0/5 → real multi-turn loops)
 
 The headline §8.12 problem (0/5, model narrates instead of acting) is **broken open**.
-Service version unrecorded this session (capture next run); single tenant `ao@re-zip.com`,
+Service version unrecorded this session (capture next run); single tenant `<work-account-upn>`,
 `magic` tone, fenced format. All bench runs in `scripts/bench/out/`, full trace in
 `~/.config/opencode-m365/debug.log`, frames in `~/.config/opencode-m365/frames/`.
 
@@ -980,7 +980,7 @@ claims and re-prompt "show me the tool_response that proves it").
 ## M. Methods — how the June 9 2026 data was collected
 
 ### Environment
-- **Tenant:** single, dev account `ao@re-zip.com` (tid `fa7f56d8-49c4-4327-b816-9a0eeaa273df`).
+- **Tenant:** single, dev account `<work-account-upn>` (tid `<tenant-id>`).
 - **Region:** Sydney back-end `substrate.office.com`; observed `locationInfo.country: DK`.
 - **M365 service version under test:** `1.0.03443.34112` (from `result.serviceVersion` in `type:2` stream items). Quote this when reproducing — Microsoft changes behaviour without notice.
 - **Tone:** `magic` (auto-routing) for all experiments unless noted.
@@ -2047,8 +2047,8 @@ oracle is blocked on the Teams install client, not on any licensing/permission w
   that native tools require a Copilot Studio license — a *free* declarative agent with a
   *custom action* imports fine for a regular user. §8.11's wall was the Dataverse/PVA
   authoring path only; the app-package path is open.
-- **Gate probe** (`scripts/da-app/gate-probe.mjs`): identity AO@re-zip.com, tenant
-  RE-ZIP ApS (`fa7f56d8-…`), **no activated directory role** (regular user), and the
+- **Gate probe** (`scripts/da-app/gate-probe.mjs`): identity <work-account-upn>, tenant
+  <company> (`<tenant-id>`), **no activated directory role** (regular user), and the
   proxy's Graph app has no AppCatalog write scope. So **programmatic org-catalog upload
   (`POST /appCatalogs/teamsApps`) and Graph user-install are both out** — Developer
   Portal apps don't surface in `/appCatalogs/teamsApps` either (`install-probe.mjs`:
@@ -5672,7 +5672,7 @@ afternoon's benching (one conversation per run) did trip `PerUserThrottled`.
 ## 39. Oct 24 2026 — offline packaging and service-lifecycle review
 
 No M365 calls or protocol/framing changes. Full findings, implementation priorities and
-reproduction commands: [repository review](review-2026-10-24.md). Evidence:
+reproduction commands: [repository review](research/review-2026-10-24.md). Evidence:
 `review-offline-evidence-2026-10-24.json`, `scripts/review/offline-review.mjs` and
 `scripts/review/offline-session.test.ts`.
 
@@ -5719,7 +5719,7 @@ lacks the exact unique sentinel. With the user's explicit Nix-rule exception,
 `scripts/windows/Test-Proxy.ps1 -Tools` served one `claude-sonnet` conversation:
 the exact sentinel exists and pi reported its readback (n=1). No framing/model
 changes or additional conversations were tested. Evidence:
-[`live-smoke-evidence-2026-10-24.json`](live-smoke-evidence-2026-10-24.json).
+[`live-smoke-evidence-2026-10-24.json`](research/live-smoke-evidence-2026-10-24.json).
 
 The wrapper had a false negative because Windows PowerShell lost the child's exit
 code after waiting. Retaining its native handle fixes that local issue; separate
@@ -6209,7 +6209,7 @@ success. This confirms this configured receiver only, not general Teams reliabil
 Eleven sequential turns / ten conversations tested UI protection, response modes,
 Work IQ and remote execution. Hypotheses, falsification criteria, UTC evidence
 anchors, exact prompts and limitations are in
-[`browser-settings-2026-10-26.md`](browser-settings-2026-10-26.md).
+[`browser-settings-2026-10-26.md`](research/browser-settings-2026-10-26.md).
 
 - Protection on/off: two fresh-chat pairs, reverse order on repeat, no observed
   non-identity StreamHub chatStreamRequest difference; setting transport unresolved.
@@ -6223,7 +6223,7 @@ anchors, exact prompts and limitations are in
 
 ### Explicit model/protection/tool comparison — October 26, 2026
 
-See [`browser-model-tools-2026-10-26.md`](browser-model-tools-2026-10-26.md) for
+See [`browser-model-tools-2026-10-26.md`](research/browser-model-tools-2026-10-26.md) for
 the hypothesis tests, prompts, sample sizes, corrected scoring and limitations.
 
 - **H-MODEL-PROTECTION:** protection off improves tool cooperation. Not observed
@@ -6253,7 +6253,7 @@ results are preserved rather than overwritten by browser samples.
 ### Offline parser boundaries — October 26, 2026
 
 Evidence, case matrix and minimal commands:
-[`parser-boundaries-2026-10-26.md`](parser-boundaries-2026-10-26.md).
+[`parser-boundaries-2026-10-26.md`](research/parser-boundaries-2026-10-26.md).
 
 **H-PARSER-TYPES:** a reply using the formatter's body/header layout preserves
 declared JSON argument types. Falsified for synthetic non-string bodies and inline
@@ -6271,7 +6271,7 @@ whitespace/empty file bodies and valid JSON/YAML edit arrays passed controls.
 
 ### Handler and protocol boundary follow-up — October 26, 2026
 
-Evidence: [handler-contract-2026-10-26.md](handler-contract-2026-10-26.md) and
+Evidence: [handler-contract-2026-10-26.md](research/handler-contract-2026-10-26.md) and
 `scripts/offline-handler-contract-probe.mjs`.
 
 **H-HANDLER-CONTRACT:** later handler processing rejects/repairs the parser's

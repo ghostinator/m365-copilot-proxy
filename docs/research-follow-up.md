@@ -1,10 +1,10 @@
 # Model and tool research follow-up — October 26, 2026
 
-Evidence: [initial browser settings study](browser-settings-2026-10-26.md) and
-[model/tool comparison with parser correction](browser-model-tools-2026-10-26.md).
-The later [offline parser boundary probe](parser-boundaries-2026-10-26.md) adds
+Evidence: [initial browser settings study](research/browser-settings-2026-10-26.md) and
+[model/tool comparison with parser correction](research/browser-model-tools-2026-10-26.md).
+The later [offline parser boundary probe](research/parser-boundaries-2026-10-26.md) adds
 18 synthetic cases and source-confirmed type-conversion concerns without live quota.
-Implementation and live results: [research verification](research-verification-2026-10-26.md).
+Implementation and live results: [research verification](research/research-verification-2026-10-26.md).
 Checked items below mean the bounded investigation was run and its outcome recorded,
 not that every model/account/client combination is certified. Protection off
 did not improve measured cooperation; remote CRUD did not establish local access.
@@ -23,7 +23,7 @@ explicitly. Scripted conformance evidence does not replace the live checks here.
    disposable local directory and fresh nonce; independently verify create/read/
    edit/delete and cleanup through pi/OpenClaw. Pass requires correct parsed
    arguments and real filesystem changes, not a fence or manually repaired path.
-   First verify the client's wire protocol: the [bare fetch-app check](handler-contract-2026-10-26.md)
+   First verify the client's wire protocol: the [bare fetch-app check](research/handler-contract-2026-10-26.md)
    returned 404 for Responses/Messages endpoints. A compatible client mode or
    adapter is a separate prerequisite, not a model setting.
    **Verified:** one real Pi → rebuilt Nitro → included Sonnet session used actual

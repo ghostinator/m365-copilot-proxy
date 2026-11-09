@@ -64,10 +64,10 @@ not completion of the entire feature group.
 
 Native MCP/Dataverse tool calling remains out of scope per AGENTS.md.
 
-Evidence: [initial Linux validation](linux-validation-2026-10-24.md),
-[SQLite analytics](sqlite-analytics-validation-2026-10-25.md),
-[error diagnostics](error-history-validation-2026-10-25.md), and
-[tabs/capability validation](dashboard-capabilities-validation-2026-10-25.md).
+Evidence: [initial Linux validation](research/linux-validation-2026-10-24.md),
+[SQLite analytics](research/sqlite-analytics-validation-2026-10-25.md),
+[error diagnostics](research/error-history-validation-2026-10-25.md), and
+[tabs/capability validation](research/dashboard-capabilities-validation-2026-10-25.md).
 The current source feature set is version 0.23.0. Source availability and portable
 builds are separate from npm publication; this fork does not claim a published
 0.23.0 npm package. See [the README](../README.md) for current source/setup links.
@@ -192,7 +192,7 @@ support optional configured SMTP/Postal/SendGrid/ntfy/webhook delivery. Offline 
 - [x] Durable queue, bounded retry/backoff, deduplication and delivery/error history.
 - [x] Private credential configuration with metadata-only views and no read-back.
 - [ ] Combined operational-state backups/encryption.
-- [ ] Alertmanager setup/examples and external whole-process outage detection — deferred at the user’s request.
+- [ ] Alertmanager setup/examples and external whole-process outage detection ï¿½ deferred at the userï¿½s request.
 
 
 ## 15. Remote administrator sign-in (0.18.0)

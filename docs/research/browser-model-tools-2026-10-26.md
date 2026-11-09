@@ -5,10 +5,10 @@ are separate evidence. They do not repair the custom browser probe or establish 
 
 This follows the separate 11-turn [browser settings study](browser-settings-2026-10-26.md).
 The counts below belong to this second phase, not a cumulative success total.
-See the updated [protocol reference](m365-copilot-api.md),
-[prompting reference](prompt-engineering.md#october-26-2026--browser-evidence-and-validation-boundaries),
-[tool-call grading rules](tool-calling.md#grading-a-tool-call-october-26-2026), and
-[prioritized next checks](research-follow-up.md) for the current interpretation.
+See the updated [protocol reference](../m365-copilot-api.md),
+[prompting reference](../prompt-engineering.md#october-26-2026--browser-evidence-and-validation-boundaries),
+[tool-call grading rules](../tool-calling.md#grading-a-tool-call-october-26-2026), and
+[prioritized next checks](../research-follow-up.md) for the current interpretation.
 No result here establishes local-client CRUD.
 The subsequent [offline boundary report](parser-boundaries-2026-10-26.md) identifies
 typed-body/object-header concerns separately from this report's custom-header
@@ -99,7 +99,7 @@ model to wait for its result, and specified this header-style response:
 
 ````text
 ```read_file
-path: C:/Users/BrandonCook/Desktop/M365 Copilot Proxy/.copilot-browser-probe/fixture.txt
+path: $1<user>/Desktop/M365 Copilot Proxy/.copilot-browser-probe/fixture.txt
 ```
 ````
 
@@ -113,7 +113,7 @@ offline against all four GPT responses, with the same read_file schema. It found
 a call but produced this argument, including the incorrect literal prefix:
 
 ```json
-{"path":"path: C:/Users/BrandonCook/Desktop/M365 Copilot Proxy/.copilot-browser-probe/fixture.txt"}
+{"path":"path: $1<user>/Desktop/M365 Copilot Proxy/.copilot-browser-probe/fixture.txt"}
 ```
 
 The existing `formatToolDefinitions([readTool], 'relay')` renders a single path

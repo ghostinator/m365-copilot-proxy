@@ -1,6 +1,6 @@
 # Install and operate the proxy
 
-Node.js 24+ is supported. Windows startup runs as your user at sign-in, using your existing MSAL and browser profile. It is not a service that runs before sign-in. The default data directory remains `~/.config/opencode-m365`; upgrades do not rename or delete it.
+Node.js 24+ is supported. On Windows the default startup runs as your user at sign-in, using your existing MSAL and browser profile. An optional boot-time Windows service (NSSM) that does not need a sign-in is described in [windows-service.md](windows-service.md). The default data directory remains `~/.config/opencode-m365`; upgrades do not rename or delete it.
 
 ## Portable release
 
