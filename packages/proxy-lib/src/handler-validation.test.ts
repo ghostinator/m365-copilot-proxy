@@ -46,6 +46,21 @@ async function respond(text: string, stream = false, tools: unknown[] = [tool], 
 }
 const fence = (args: object) => "```edit\n" + Object.entries(args).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n") + "\n```";
 
+describe("handler usage and finish_reason", () => {
+  it("reports estimated, non-zero token usage", async () => {
+    const { wire } = await respond("a".repeat(400), false, []);
+    const body = JSON.parse(wire);
+    expect(body.usage.prompt_tokens).toBeGreaterThan(0);
+    expect(body.usage.completion_tokens).toBe(100);
+    expect(body.usage.total_tokens).toBe(body.usage.prompt_tokens + 100);
+    expect(body.usage.x_m365_usage_estimated).toBe(true);
+  });
+  it("does not report length for a short reply that embeds a large generated image", async () => {
+    const { wire } = await respond("Here you go: data:image/png;base64," + "A".repeat(20_000), false, []);
+    expect(JSON.parse(wire).choices[0].finish_reason).toBe("stop");
+  });
+});
+
 describe("handler tool output contract", () => {
   it.each(["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft-04/schema#"])("accepts a tool schema declaring $schema %s", async dialect => {
     const withDialect = { ...tool, function: { ...tool.function, parameters: { $schema: dialect, ...tool.function.parameters } } };

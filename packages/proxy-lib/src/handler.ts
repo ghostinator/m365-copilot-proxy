@@ -126,7 +126,9 @@ const OUTPUT_CHAR_CEILING = process.env.M365_OUTPUT_CHAR_CEILING !== undefined
 
 /** "length" when the answer is at/over the empirical output ceiling, else "stop". */
 function outputFinishReason(text: string): "stop" | "length" {
-  if (OUTPUT_CHAR_CEILING > 0 && text.length >= OUTPUT_CHAR_CEILING) {
+  // Generated-image replies embed megabytes of base64 that say nothing about answer length.
+  const visible = text.replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "");
+  if (OUTPUT_CHAR_CEILING > 0 && visible.length >= OUTPUT_CHAR_CEILING) {
     log.info(`Output at ceiling (${text.length} ≥ ${OUTPUT_CHAR_CEILING} chars) — finish_reason=length (likely truncated; harness should continue)`);
     return "length";
   }
@@ -877,7 +879,9 @@ async function handleLocked(
 
   // --- Render: JSON (non-stream) or an early-flushed SSE stream (stream) ---
   const includeUsage = !!body.stream_options?.include_usage;
-  const usage = () => buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, lastMetering);
+  // M365 reports no token counts; ~4 chars/token (inline image data stripped) lets clients that budget context see non-zero usage.
+  const promptChars = JSON.stringify(body.messages).replace(/data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "").length;
+  const usage = (output = "") => buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, lastMetering, Math.ceil(promptChars / 4), Math.ceil(output.length / 4));
 
   if (!body.stream) {
     const p = await produce();
@@ -887,13 +891,13 @@ async function handleLocked(
       return jsonResponse(200, {
         id: completionId, object: "chat.completion", created, model,
         choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: p.toolCalls }, finish_reason: "tool_calls" }],
-        usage: usage(),
+        usage: usage(JSON.stringify(p.toolCalls)),
       });
     }
     return jsonResponse(200, {
       id: completionId, object: "chat.completion", created, model,
       choices: [{ index: 0, message: { role: "assistant", content: p.text }, finish_reason: outputFinishReason(p.text) }],
-      usage: usage(),
+      usage: usage(p.text),
     });
   }
 
@@ -978,7 +982,7 @@ async function handleLocked(
             log.debug(`Tool call: ${tc.function.name} ${trunc(tc.function.arguments, 200)}`);
             send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: i, id: tc.id, type: "function", function: { name: tc.function.name, arguments: tc.function.arguments } }] }, finish_reason: null }] });
           });
-          send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], ...(includeUsage ? { usage: usage() } : {}) });
+          send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], ...(includeUsage ? { usage: usage(JSON.stringify(p.toolCalls)) } : {}) });
         } else {
           // Emit only what wasn't already streamed live: the whole text if nothing was
           // (tool-mode prose fallback, or a fully-buffered turn), or just the tail when
@@ -988,7 +992,7 @@ async function handleLocked(
           const remainder = p.text.startsWith(sent) ? p.text.slice(sent.length) : "";
           if (!p.text.startsWith(sent)) log.info(`Streamed prefix diverged from final text (sent ${sent.length}, final ${p.text.length} chars) — not re-sending to avoid duplication`);
           if (remainder) send({ ...base, choices: [{ index: 0, delta: { content: remainder }, finish_reason: null }] });
-          send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: outputFinishReason(p.text) }], ...(includeUsage ? { usage: usage() } : {}) });
+          send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: outputFinishReason(p.text) }], ...(includeUsage ? { usage: usage(p.text) } : {}) });
         }
       } catch {
         // client likely disconnected mid-emit — nothing more to do
@@ -1019,11 +1023,14 @@ function buildUsage(
   scores?: Record<string, number> | null,
   turnCount?: number | null,
   metering?: Record<string, number> | null,
+  promptTokens = 0,
+  completionTokens = 0,
 ): Record<string, unknown> {
   const base: Record<string, unknown> = {
-    prompt_tokens: 0,
-    completion_tokens: 0,
-    total_tokens: 0,
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    total_tokens: promptTokens + completionTokens,
+    x_m365_usage_estimated: true,
   };
   if (throttle) {
     base.x_m365_conversation_messages = throttle.current;
