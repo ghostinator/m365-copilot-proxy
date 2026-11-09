@@ -22,9 +22,9 @@ function settings() {
     catch { throw new Error(`Invalid ${configPath}; repair it before starting. It was not changed.`); }
     if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("server.json must be an object");
   }
-  const port = Number(process.env.NITRO_PORT || process.env.PORT || config.port || 4141);
+  const port = Number(process.env.M365_PORT || process.env.NITRO_PORT || process.env.PORT || config.port || 4141);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Port must be an integer from 1 to 65535");
-  const host = process.env.NITRO_HOST || process.env.HOST || config.host || "127.0.0.1";
+  const host = process.env.M365_HOST || process.env.NITRO_HOST || process.env.HOST || config.host || "127.0.0.1";
   if (typeof host !== "string" || !host || /[\s/'";]/.test(host)) throw new Error("Invalid bind host");
   if (config.apiKey !== undefined && (typeof config.apiKey !== "string" || !config.apiKey.trim())) throw new Error("server.json apiKey must be a nonempty string");
   if(config.fairQueue!==undefined&&typeof config.fairQueue!=="boolean")throw Error("server.json fairQueue must be a boolean");

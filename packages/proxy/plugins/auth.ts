@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { getToken, createLogger, startAuthenticationMaintenance, enablePriorityAccessPersistence, CONFIG_DIR } from "@m365-copilot/core";
 import { pool } from "../server-pool";
-import { validateBind, httpActivity } from "@m365-copilot/proxy-lib";
+import { validateBind, httpActivity, proxyApiKeys } from "@m365-copilot/proxy-lib";
 
 /**
  * Authenticate against M365 once, at server startup. A failure here throws and
@@ -12,6 +12,7 @@ export default defineNitroPlugin((app) => {
   process.env.HOST ??= "127.0.0.1";
   process.env.NITRO_HOST ??= process.env.HOST;
   validateBind(process.env.NITRO_HOST);
+  createLogger("startup").info(`Listening on ${process.env.NITRO_HOST}; API key ${proxyApiKeys.status().required ? "required" : "NOT required (loopback/explicitly allowed only)"}`);
   enablePriorityAccessPersistence(join(CONFIG_DIR, "priority-access.json"));
   httpActivity.sources.alerts.start();
   // Nitro 2 does not await async plugins. Own the rejection and fail the process;

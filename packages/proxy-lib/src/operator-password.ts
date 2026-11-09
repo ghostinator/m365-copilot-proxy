@@ -10,7 +10,7 @@ const digest = (token: string) => createHash("sha256").update(token).digest("hex
 const derive = (password: string, salt: string) => new Promise<Buffer>((resolve, reject) => scrypt(password, salt, 64, (error, key) => error ? reject(error) : resolve(key)));
 export const administratorPassword = z.string().min(12).max(256);
 export class OperatorPassword {
-  private attempts = 0; private window = 0; private busy = false;
+  private readonly sources = new Map<string, { attempts: number; window: number; busy: boolean }>();
   private readonly path: string;
   constructor(directory: string, private now = () => Date.now()) { this.path = join(directory, "operator-password.json"); }
   private read() { return existsSync(this.path) ? stateSchema.parse(JSON.parse(readFileSync(this.path, "utf8"))) : null; }
@@ -20,10 +20,14 @@ export class OperatorPassword {
     const salt = randomBytes(32).toString("hex"), hash = (await derive(password, salt)).toString("hex");
     atomicWritePrivate(this.path, JSON.stringify({ version: 1, salt, hash, sessions: [] }));
   }
-  async login(password: string) {
-    if (this.now() - this.window >= 60_000) { this.window = this.now(); this.attempts = 0; }
-    if (this.busy || this.attempts >= 5) return { limited: true as const };
-    this.attempts++; this.busy = true;
+  /** Limits are per source address so one client cannot lock the administrator out. */
+  async login(password: string, source = "local") {
+    const now = this.now();
+    for (const [key, s] of this.sources) if (!s.busy && now - s.window >= 60_000) this.sources.delete(key);
+    let limit = this.sources.get(source);
+    if (!limit) { if (this.sources.size >= 1000) return { limited: true as const }; limit = { attempts: 0, window: now, busy: false }; this.sources.set(source, limit); }
+    if (limit.busy || limit.attempts >= 5) return { limited: true as const };
+    limit.attempts++; limit.busy = true;
     try {
       const state = this.read();
       // Do equivalent hashing work even when no password has been configured.
@@ -34,7 +38,7 @@ export class OperatorPassword {
       const sessions = current.sessions.filter(s => s.expiresAt > this.now()).slice(-19);
       atomicWritePrivate(this.path, JSON.stringify({ ...current, sessions: [...sessions, { hash: digest(token), expiresAt }] }));
       return { token, expiresAt: new Date(expiresAt).toISOString() };
-    } finally { this.busy = false; }
+    } finally { limit.busy = false; }
   }
   allows(token: string) {
     if (!/^m365_admin_[A-Za-z0-9_-]{43}$/.test(token)) return false;

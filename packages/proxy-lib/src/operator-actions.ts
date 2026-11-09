@@ -49,7 +49,7 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("key-revoke"), id: z.uuid() }).strict(),
   z.object({ action: z.enum(["status", "restart", "startup-enable", "startup-disable"]) }).strict(),
 ]);
-export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys): Promise<Response> {
+export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys, source?: string): Promise<Response> {
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   if (req.method !== "POST") return Response.json({ error: { message: "Use POST." } }, { status: 405, headers });
   if (req.headers.get("origin") !== new URL(req.url).origin) return Response.json({ error: { message: "Same-origin management requests are required." } }, { status: 403, headers });
@@ -62,7 +62,7 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
   try {
     if (value.action === "admin-status") return Response.json({ configured: access.password.configured() }, { headers });
     if (value.action === "admin-login") {
-      const result = await access.password.login(value.password);
+      const result = await access.password.login(value.password, source);
       if (result && "limited" in result) return Response.json({ error: { message: "Too many administrator sign-in attempts. Retry in one minute." } }, { status: 429, headers: { ...headers, "Retry-After": "60" } });
       return result ? Response.json(result, { headers }) : Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
     }

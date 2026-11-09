@@ -58,3 +58,10 @@ it("allows only one password verification at a time", async () => {
   expect(await f.access.password.login(password)).toEqual({ limited: true });
   expect(await first).toHaveProperty("token");
 });
+
+it("limits sign-in attempts per source so one client cannot lock out another", async () => {
+  const f = fixture(); await f.access.password.set(password);
+  for (let i = 0; i < 5; i++) expect(await f.access.password.login("incorrect-password", "198.51.100.1")).toBeNull();
+  expect(await f.access.password.login(password, "198.51.100.1")).toEqual({ limited: true });
+  expect(await f.access.password.login(password, "198.51.100.2")).toHaveProperty("token");
+});
