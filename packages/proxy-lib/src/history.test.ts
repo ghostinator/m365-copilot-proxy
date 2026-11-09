@@ -126,4 +126,4 @@ it("verifies backups from a module-stdin caller without inheriting incompatible 
     const backup = await manager.create(); console.log(JSON.stringify(await manager.verify(backup.id)));`;
   const output = execFileSync(process.execPath, ["--input-type=module"], { input: script, encoding: "utf8", windowsHide: true, timeout: 15_000 });
   expect(JSON.parse(output)).toMatchObject({ verified: true, requests: 2, schema: 5 });
-});
+}, 30_000); // spawns a child node against dist/ (built by `pnpm test:unit`); the 5 s default is too tight under parallel load
