@@ -2,7 +2,7 @@
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 // Git Bash GNU tar treats Windows drive letters as remote hosts. Use Windows bsdtar.
 const tar = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
 const root = resolve(import.meta.dirname, "..");
@@ -12,6 +12,18 @@ const destination = resolve(root, "release", `m365-proxy-${version}-${process.pl
 mkdirSync(destination, { recursive: true });
 for (const name of [".output", "bin", "windows"]) cpSync(join(root, "packages/proxy", name), join(destination, name), { recursive: true, dereference: true });
 for (const name of ["LICENSE", "README.md"]) copyFileSync(join(root, name), join(destination, name));
+// Third-party notices: every production dependency with its licence and, when the package ships one, the licence text.
+{
+  const groups = JSON.parse(execSync("pnpm licenses list --prod --json", { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+  let notice = "Third-party software included in this release\n\n";
+  for (const packages of Object.values(groups)) for (const p of packages.sort((a, b) => a.name.localeCompare(b.name))) {
+    notice += `${"=".repeat(72)}\n${p.name} ${p.versions.join(", ")}  (${p.license})${p.homepage ? "\n" + p.homepage : ""}\n`;
+    const file = p.paths.flatMap(dir => readdirSync(dir).filter(f => /^(licen[cs]e|copying)/i.test(f)).map(f => join(dir, f)))[0];
+    if (file) notice += `\n${readFileSync(file, "utf8").trim()}\n`;
+    notice += "\n";
+  }
+  writeFileSync(join(destination, "THIRD_PARTY_NOTICES.txt"), notice);
+}
 copyFileSync(join(root, "docs/operations.md"), join(destination, "OPERATIONS.md"));
 for (const name of ["dashboard-operations.md", "api-keys.md", "history-management.md", "observability.md", "notification-delivery.md"]) copyFileSync(join(root, "packages/proxy", name), join(destination, name));
 const includeNode = process.argv.includes("--include-node");
