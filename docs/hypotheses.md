@@ -1,5 +1,7 @@
 # Reverse-engineering hypotheses & experiments
 
+> **Historical log.** Environment variables named here (for example `M365_KEEP_FEWSHOT`, `M365_MODEL`, `M365_ENABLE_DEVICE_CODE`, `M365_AGENT_VARIANT`) were experiment switches and may no longer exist. The current list is in [configuration.md](configuration.md).
+
 ## October 26 implementation/live follow-up
 
 Evidence and sample sizes: [research verification](research/research-verification-2026-10-26.md).
