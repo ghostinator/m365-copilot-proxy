@@ -91,7 +91,7 @@ Requested model ID, served/fallback model ID and a model's self-description are
 different observations. Registered aliases and context/output hints do not prove
 availability, entitlement, actual model version or measured context limits.
 One passing sample does not establish reliability. Use the
-[model routing reference](../README.md#available-models),
+[model routing reference](models.md),
 [prompting findings](prompt-engineering.md) and real harness validation before
 changing model/framing defaults.
 
