@@ -164,15 +164,16 @@ function resolveChromiumPath(): string | undefined {
 
 async function capture(page: any, label: string): Promise<void> {
   try {
-    mkdirSync(LOGIN_DEBUG_DIR, { recursive: true });
+    mkdirSync(LOGIN_DEBUG_DIR, { recursive: true, mode: 0o700 });
     await page.screenshot({
       path: join(LOGIN_DEBUG_DIR, `${label}.png`),
       fullPage: true,
     });
-    writeFileSync(join(LOGIN_DEBUG_DIR, `${label}.html`), await page.content());
-    // Write the URL unconditionally (independent of the debug-log flag).
-    writeFileSync(join(LOGIN_DEBUG_DIR, `${label}.url.txt`), page.url());
-    log.info(`Captured ${label} — url: ${page.url()}`);
+    writeFileSync(join(LOGIN_DEBUG_DIR, `${label}.html`), await page.content(), { mode: 0o600 });
+    // The query string can carry a live authorisation code or flow token: keep only origin + path.
+    const bareUrl = page.url().split(/[?#]/)[0];
+    writeFileSync(join(LOGIN_DEBUG_DIR, `${label}.url.txt`), bareUrl, { mode: 0o600 });
+    log.info(`Captured ${label} — url: ${bareUrl}`);
   } catch (e: any) {
     log.error(`Failed to capture ${label}: ${e?.message}`);
   }

@@ -82,10 +82,11 @@ const DUMP_FRAMES = !!process.env.M365_DUMP_FRAMES && !/^(0|false|no|off)$/i.tes
 function dumpFrame(requestId: string, parsed: unknown, direction: "recv" | "send") {
   if (!DUMP_FRAMES) return;
   try {
-    mkdirSync(FRAME_DIR, { recursive: true });
+    mkdirSync(FRAME_DIR, { recursive: true, mode: 0o700 });
     appendFileSync(
       join(FRAME_DIR, `${requestId}.ndjson`),
       JSON.stringify({ t: Date.now(), dir: direction, frame: parsed }) + "\n",
+      { mode: 0o600 },
     );
   } catch {
     // best effort

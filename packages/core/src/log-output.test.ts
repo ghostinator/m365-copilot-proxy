@@ -19,3 +19,15 @@ it('logs operational errors without debug, redacts credentials, and rotates boun
   expect(statSync(path + '.1').size).toBeGreaterThan(10 * 1024 * 1024);
   expect(statSync(path).size).toBeLessThan(1000);
 });
+
+it('redacts JWTs, OAuth codes and signatures that are not tied to a known key name', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'm365-logs-')), path = join(dir, 'debug.log');
+  vi.stubEnv('M365_LOG_FILE', path); vi.stubEnv('M365_DEBUG', '0'); vi.stubEnv('M365_LOG_STDOUT', '0');
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  vi.resetModules();
+  const { createLogger } = await import('./log.js');
+  const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.c2lnbmF0dXJl';
+  createLogger('test').error(`got ${jwt} at https://login.example/cb?code=AUTHCODE123&state=xyz and https://blob.example/f?sig=SASSIG456`);
+  const line = readFileSync(path, 'utf8');
+  for (const secret of [jwt, 'AUTHCODE123', 'SASSIG456', 'state=xyz']) expect(line).not.toContain(secret);
+});

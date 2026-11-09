@@ -146,7 +146,9 @@ export function formatToolResponse(m: Message, history: Message[]): string {
   // Show the command/args that produced this output so the model reads it in
   // context (a directory listing vs file contents vs a command's stdout).
   const cmdAttr = meta?.summary ? ` command="${meta.summary}"` : "";
-  return `<tool_response tool="${name}"${cmdAttr}>\n${getMessageContent(m)}\n</tool_response>`;
+  // A tool result (file, web page) must not be able to close the wrapper and pose as model/user text.
+  const body = getMessageContent(m).replace(/<(\/?)tool_response/gi, "<​$1tool_response");
+  return `<tool_response tool="${name}"${cmdAttr}>\n${body}\n</tool_response>`;
 }
 
 /**
@@ -537,7 +539,8 @@ export function parseToolCalls(text: string, tools?: ToolDef[]): ParseResult {
         });
       }
     } catch {
-      log.error("Failed to parse tool call JSON:", match[0]);
+      log.error(`Failed to parse tool call JSON (${match[0].length} chars; enable M365_DEBUG for the text)`);
+      log.debug("Unparseable tool call JSON:", match[0]);
     }
   }
 
@@ -561,7 +564,8 @@ export function parseToolCalls(text: string, tools?: ToolDef[]): ParseResult {
           });
         }
       } catch {
-        log.error("Failed to parse fenced tool call JSON:", match[1]);
+        log.error(`Failed to parse fenced tool call JSON (${match[1].length} chars; enable M365_DEBUG for the text)`);
+        log.debug("Unparseable fenced tool call JSON:", match[1]);
       }
     }
   }

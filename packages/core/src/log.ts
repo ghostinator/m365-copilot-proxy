@@ -41,7 +41,10 @@ function write(level: string, component: string, ...args: unknown[]) {
   const msg = args
     .map((a) => (typeof a === "string" ? a : JSON.stringify(a, null, 2)))
     .join(" ");
-  const safe = msg.replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]").replace(/((?:access_token|refresh_token|password|mfaSecret)["']?\s*[:=]\s*["']?)[^\s"'&,}]+/gi, "$1[redacted]");
+  const safe = msg.replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+    .replace(/((?:access_token|refresh_token|id_token|client_secret|password|mfaSecret)["']?\s*[:=]\s*["']?)[^\s"'&,}]+/gi, "$1[redacted]")
+    .replace(/([?&](?:code|sig|state)=)[^&\s"']+/gi, "$1[redacted]")
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "[redacted-jwt]");
   const line = `[${timestamp()}] [${level}] [${component}] ${safe.slice(0, trace ? 1_000_000 : 16_000)}\n`;
   if (stdoutEnabled || level === "ERROR") process.stderr.write(line);
   try {
