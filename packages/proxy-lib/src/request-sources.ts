@@ -27,7 +27,7 @@ export class RequestSources {
   readonly storageHistory: StorageHistory;
   constructor(private directory?: string) {
     this.storageHistory = new StorageHistory(directory);
-    this.backups = new BackupScheduler(directory, () => this.backupStore().create());
+    this.backups = new BackupScheduler(directory, () => this.backupStore().create(), undefined, id => this.backupStore().remove(id));
     this.alerts = new AlertMonitor(directory, (settings, now) => {
       this.flush();
       try {

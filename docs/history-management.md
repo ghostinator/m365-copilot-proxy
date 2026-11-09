@@ -174,6 +174,6 @@ backup/maintenance lock automatically. Inspect the host inventory/locks after a 
 before recovery. A completed copy whose result could not be committed may appear in
 the backup inventory even when its schedule run is marked interrupted.
 
-Retention remains unlimited. No snapshot cleanup, automatic restore, encryption,
+Scheduled backups are pruned: after each successful scheduled run only the newest `M365_BACKUP_KEEP` (default 7) scheduled backups are kept; manual backups, request history and event data are never pruned. Other retention remains unlimited. No snapshot cleanup, automatic restore, encryption,
 off-host destination or whole-account backup is enabled. Monitor disk usage and
 copy verified snapshots/manifests off-host as needed.

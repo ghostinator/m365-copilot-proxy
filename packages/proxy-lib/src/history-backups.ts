@@ -53,6 +53,8 @@ export class HistoryBackups {
     all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return { backups: all.slice(offset, offset + 20), total: all.length, offset, limit: 20, unavailable, retention: "unlimited" };
   }
+  /** Deletes one backup. Callers (the scheduler) decide which backups are expendable. */
+  remove(id: string) { for (const suffix of [".sqlite", ".json", ".sqlite-wal", ".sqlite-shm"]) rmSync(this.path(id, suffix), { force: true }); }
   async verify(id: string) {
     const info = metadata.parse(JSON.parse(readFileSync(this.path(id, ".json"), "utf8")));
     if (info.id !== id || statSync(this.path(id)).size !== info.bytes || await digest(this.path(id)) !== info.sha256) throw new Error("Backup checksum mismatch");

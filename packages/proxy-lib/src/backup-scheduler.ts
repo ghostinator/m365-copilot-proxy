@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, openSync, closeSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod/v4";
+import { positiveInt } from "@m365-copilot/core";
 import type { HistoryBackups } from "./history-backups.js";
 export const backupScheduleSettings = z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(1),z.literal(6),z.literal(12),z.literal(24),z.literal(168)]) }).strict();
 type Settings = z.infer<typeof backupScheduleSettings>;
@@ -12,7 +13,7 @@ const failure = "Scheduled backup failed. Check disk space, database access and 
 export class BackupScheduler {
   private db?: DatabaseSync; private timer?: ReturnType<typeof setInterval>; private work?: Promise<void>; private closed = false; private error: string | null = null;
   readonly path: string;
-  constructor(private directory: string | undefined, private create: () => ReturnType<HistoryBackups["create"]>, private now = () => Date.now()) { this.path = directory ? join(directory,"backup-schedule.sqlite") : ":memory:"; }
+  constructor(private directory: string | undefined, private create: () => ReturnType<HistoryBackups["create"]>, private now = () => Date.now(), private remove?: (id: string) => void) { this.path = directory ? join(directory,"backup-schedule.sqlite") : ":memory:"; }
   private exists() { return !!this.db || !!this.directory && existsSync(this.path); }
   private open() {
     if(this.closed&&!this.work)throw Error("Backup scheduler is closed");
@@ -64,6 +65,10 @@ export class BackupScheduler {
       const state=db.prepare("SELECT * FROM settings WHERE id=1").get()!;if(state.claim!==job.id)return;
       db.prepare("UPDATE runs SET status=?,finished_ms=?,backup_id=?,bytes=?,error=? WHERE id=? AND status='running'").run(result?"succeeded":"failed",this.now(),result?.id??null,result?.bytes??null,result?null:failure,job.id);
       db.prepare("UPDATE settings SET claim=NULL,lease_until=NULL,next_ms=? WHERE id=1").run(Number(state.revision)===job.revision&&state.enabled?this.now()+job.hours*3600_000:state.next_ms);
+      // Keep only the newest scheduled backups (M365_BACKUP_KEEP, default 7); manual backups are never touched.
+      if(result&&this.remove)for(const row of db.prepare("SELECT id,backup_id FROM runs WHERE status='succeeded' AND backup_id IS NOT NULL ORDER BY started_ms DESC,id LIMIT -1 OFFSET ?").all(positiveInt(process.env.M365_BACKUP_KEEP,7))){
+        try{this.remove(String(row.backup_id));db.prepare("UPDATE runs SET backup_id=NULL WHERE id=?").run(row.id)}catch{ /* a locked or missing file is retried on the next run */ }
+      }
     });
   }
   snapshot(offset=0){

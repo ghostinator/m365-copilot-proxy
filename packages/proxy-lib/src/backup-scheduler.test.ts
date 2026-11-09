@@ -36,3 +36,18 @@ it("validates settings, supports paging, and fails closed on unsupported storage
  f.scheduler.configure({enabled:true,intervalHours:1});for(let i=1;i<=21;i++){f.at(100_000+i*3600_000);await f.scheduler.pump()}expect(f.scheduler.snapshot().runs).toHaveLength(20);expect(f.scheduler.snapshot(20).runs).toHaveLength(1);await f.scheduler.close();
  const db=new DatabaseSync(join(f.dir,"backup-schedule.sqlite"));db.exec("PRAGMA user_version=99");db.close();const second=new BackupScheduler(f.dir,f.create);await second.pump();expect(second.summary().error).toContain("unavailable");await second.close();
 });
+
+it("keeps only the newest scheduled backups and removes the rest",async()=>{
+ vi.stubEnv("M365_BACKUP_KEEP","2");
+ try{
+  const dir=mkdtempSync(join(tmpdir(),"m365-schedule-prune-"));let now=100_000,n=0;
+  const removed:string[]=[];
+  const create=vi.fn(async()=>({...result,id:`00000000-0000-4000-8000-${String(++n).padStart(12,"0")}`}));
+  const scheduler=new BackupScheduler(dir,create,()=>now,id=>{removed.push(id)});
+  scheduler.configure({enabled:true,intervalHours:1});
+  for(let i=1;i<=4;i++){now=100_000+i*3_700_000;await scheduler.pump()}
+  expect(create).toHaveBeenCalledTimes(4);
+  expect(removed).toEqual(["00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002"]);
+  await scheduler.close();
+ }finally{vi.unstubAllEnvs()}
+});
