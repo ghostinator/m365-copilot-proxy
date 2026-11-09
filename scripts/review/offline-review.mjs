@@ -16,4 +16,4 @@ assert.notEqual(pool.resolve([{ role: 'user', content: 'Aa' }]), pool.resolve([{
 const logs = [join(tmpdir(), 'one.log'), join(tmpdir(), 'two.log')];
 assert.ok(logs.every(path => budgetConfig({ M365_BUDGET_LOGS: logs.join(delimiter) }).dirs.includes(path)));
 execFileSync(process.execPath, [resolve('scripts/test-installed-runtime.mjs')], { stdio: 'inherit' });
-writeFileSync('docs/fix-offline-evidence-2026-10-24.json', JSON.stringify({ testedAt: new Date().toISOString(), independentHistoriesIsolated: true, oldHashCollisionsIsolated: true, nativeBudgetPathsPreserved: true, builtStartupAndPolicies: 'passed; explicit offline auth fixture only' }, null, 2) + '\n');
+writeFileSync('docs/research/fix-offline-evidence-2026-10-24.json', JSON.stringify({ testedAt: new Date().toISOString(), independentHistoriesIsolated: true, oldHashCollisionsIsolated: true, nativeBudgetPathsPreserved: true, builtStartupAndPolicies: 'passed; explicit offline auth fixture only' }, null, 2) + '\n');
