@@ -15,6 +15,23 @@ describe("conversation isolation", () => {
     expect(pool.resolve([{ role: "system", content: "different directory" }, ...continuation], undefined, "a")).not.toBe(first);
     expect(pool.resolve([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA==" } }] }, ...continuation.slice(1)], undefined, "a")).not.toBe(first);
   });
+  it("never attaches an unrelated conversation to a session whose first turn failed before acknowledgement", () => {
+    const pool = new SessionPool();
+    const failed = pool.resolve(opener, undefined, "a");
+    failed.sentMessageCount = opener.length; // the handler advances this before validation can still fail with a 502
+    const unrelated = [{ role: "user" as const, content: "something else" }, { role: "assistant" as const, content: "x" }, { role: "user" as const, content: "y" }];
+    expect(pool.resolve(unrelated, undefined, "a")).not.toBe(failed);
+  });
+  it("resumes from acknowledged history, not from a count advanced by a failed turn", () => {
+    const pool = new SessionPool();
+    const first = pool.resolve(opener, undefined, "a");
+    pool.acknowledge(first, opener, reply);
+    const next = [...opener, reply, { role: "user" as const, content: "more" }];
+    first.sentMessageCount = next.length; // failed second turn
+    const resumed = pool.resolve(next, undefined, "a");
+    expect(resumed).toBe(first);
+    expect(resumed.sentMessageCount).toBe(opener.length);
+  });
   it("does not merge colliding old hashes or repeated first turns", () => {
     const pool = new SessionPool();
     expect(pool.resolve(opener)).not.toBe(pool.resolve(opener));

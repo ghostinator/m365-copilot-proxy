@@ -1,5 +1,6 @@
 import { SessionPool } from "./session-pool.js";
 import { compileToolContracts, ToolContractError } from "./tool-validation.js";
+import { stripSchemaKeyword } from "./messages-adapter.js";
 import { recordUsageObservation } from "./usage-observations.js";
 import type { RequestTrace } from "./http-activity.js";
 export { SessionPool } from "./session-pool.js";
@@ -248,6 +249,8 @@ export async function handleChatCompletion(
   pool: SessionPool,
   opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace } = {},
 ): Promise<Response> {
+  // Clients (MCP bridges, Claude Code) put a JSON-Schema "$schema" URI on every tool; Ajv rejects 2020-12/2019-09/draft-04 and Copilot cannot compile it.
+  if (body.tools?.length) body = { ...body, tools: body.tools.map(t => t.function.parameters && typeof t.function.parameters === "object" ? { ...t, function: { ...t.function, parameters: stripSchemaKeyword(t.function.parameters) } } : t) };
   let toolContracts: ReturnType<typeof compileToolContracts>;
   try { toolContracts = compileToolContracts(body.tools, body.tool_choice); }
   catch (error) {

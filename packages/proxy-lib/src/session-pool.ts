@@ -62,8 +62,9 @@ export class SessionPool {
     const scope = JSON.stringify([identity, toolSchemas]);
     const digests = messages.map(messageDigest);
     // Only the exact acknowledged prefix and assistant reply may continue a turn.
-    const matches = [...this.conversations.values()].filter(s => s.identity === scope && s.sentMessageCount > 0 && digests.length > s.sentMessageCount && s.history.every((d, i) => d === digests[i]) && (!s.reply || digests[s.sentMessageCount] === s.reply));
-    if (matches.length === 1) { matches[0].lastAccessedAt = now; return matches[0]; }
+    const matches = [...this.conversations.values()].filter(s => s.identity === scope && s.history.length > 0 && digests.length > s.history.length && s.history.every((d, i) => d === digests[i]) && (!s.reply || digests[s.history.length] === s.reply));
+    // Only acknowledged turns count: a failed turn may have advanced sentMessageCount without recording history.
+    if (matches.length === 1) { matches[0].lastAccessedAt = now; matches[0].sentMessageCount = matches[0].history.length; return matches[0]; }
     // Ambiguous histories start fresh. Never guess which server-side state is right.
     const max = positiveInt(process.env.M365_MAX_SESSIONS, 128);
     while (this.conversations.size >= max) {

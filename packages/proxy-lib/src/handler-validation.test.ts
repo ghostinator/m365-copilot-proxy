@@ -47,6 +47,11 @@ async function respond(text: string, stream = false, tools: unknown[] = [tool], 
 const fence = (args: object) => "```edit\n" + Object.entries(args).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n") + "\n```";
 
 describe("handler tool output contract", () => {
+  it.each(["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft-04/schema#"])("accepts a tool schema declaring $schema %s", async dialect => {
+    const withDialect = { ...tool, function: { ...tool.function, parameters: { $schema: dialect, ...tool.function.parameters } } };
+    const { response } = await respond(fence({ enabled: true, edits: [] }), false, [withDialect]);
+    expect(response.status).toBe(200);
+  });
   it.each([false, true])("rejects invalid arguments without call leakage or acknowledgement (stream=%s)", async stream => {
     const { response, wire, acknowledge } = await respond(fence({ enabled: "secret-invalid-boolean", edits: [] }), stream);
     expect(response.status).toBe(stream ? 200 : 502);
