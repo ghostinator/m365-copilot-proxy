@@ -29,6 +29,9 @@ jobs:
       - if: runner.os == 'Windows'
         shell: powershell
         run: .\scripts\test-release-extraction.ps1
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\test-windows-service.ps1
       - run: node scripts/build-release.mjs --include-node
       - shell: bash
         run: node scripts/verify-release.mjs "$(find release -mindepth 1 -maxdepth 1 -type d | head -1)"
