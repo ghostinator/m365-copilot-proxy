@@ -33,7 +33,8 @@ const IP_LITERAL = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
 /** Keyless DNS-rebinding guard: a rebound page reaches us under an attacker-chosen *name*, so accept only loopback, IP literals and M365_ALLOWED_HOSTS. */
 function hostAllowed(hostname: string): boolean {
   if (isLoopbackHost(hostname) || IP_LITERAL.test(hostname)) return true;
-  return (process.env.M365_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean).includes(hostname.toLowerCase());
+  const allowed = (process.env.M365_ALLOWED_HOSTS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  return allowed.includes("*") || allowed.includes(hostname.toLowerCase()); // "*" disables the Host check (keyless LAN use)
 }
 
 export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys): Response | null {
