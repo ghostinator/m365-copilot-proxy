@@ -722,6 +722,23 @@ export function startAuthenticationMaintenance(): () => void {
   return () => clearInterval(timer);
 }
 
+/**
+ * Stored-credential login launches a browser and types the password/TOTP; repeating it per request
+ * after a failure risks Entra Smart Lockout. After a failure, refuse further automated attempts for an
+ * exponentially growing window (2 min, doubling, capped at 30 min) until one succeeds.
+ */
+export function createLoginCooldown(now: () => number = Date.now) {
+  let failures = 0, retryAt = 0, lastError = "";
+  return {
+    async run<T>(login: () => Promise<T>): Promise<T> {
+      if (now() < retryAt) throw new Error(`${lastError} (automated login paused until ${new Date(retryAt).toISOString()} after ${failures} failed attempt(s); fix the credentials and run m365-proxy login)`);
+      try { const result = await login(); failures = 0; retryAt = 0; return result; }
+      catch (error: any) { failures++; lastError = String(error?.message ?? error); retryAt = now() + Math.min(30 * 60_000, 2 * 60_000 * 2 ** (failures - 1)); throw error; }
+    },
+  };
+}
+const loginCooldown = createLoginCooldown();
+
 export function getToken(): Promise<string> {
   return (inflightToken ??= doGetToken().then(rememberAuthentication, error => { authenticatedUntil = 0; authFailure = true; throw error; }).finally(() => {
     inflightToken = null;
@@ -749,10 +766,10 @@ async function doGetToken(): Promise<string> {
     );
   }
   if (!canPromptHuman) {
-    return loginAutomated(secrets.email, secrets.password, secrets.mfaSecret);
+    return loginCooldown.run(() => loginAutomated(secrets.email, secrets.password, secrets.mfaSecret));
   }
   try {
-    return await loginAutomated(secrets.email, secrets.password, secrets.mfaSecret);
+    return await loginCooldown.run(() => loginAutomated(secrets.email, secrets.password, secrets.mfaSecret));
   } catch (err: any) {
     log.info(`Automated login failed (${err.message}), asking for interactive approval`);
     return loginInteractiveForScopes(SCOPES);

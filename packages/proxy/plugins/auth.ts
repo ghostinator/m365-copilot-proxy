@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { rmSync, writeFileSync } from "node:fs";
 import { getToken, createLogger, startAuthenticationMaintenance, enablePriorityAccessPersistence, CONFIG_DIR } from "@m365-copilot/core";
 import { pool } from "../server-pool";
 import { validateBind, httpActivity, proxyApiKeys } from "@m365-copilot/proxy-lib";
@@ -17,9 +18,10 @@ export default defineNitroPlugin((app) => {
   httpActivity.sources.alerts.start();
   // Nitro 2 does not await async plugins. Own the rejection and fail the process;
   // readiness remains 503 until getToken has completed successfully.
-  void getToken().then(() => { httpActivity.sources.backups.start(); httpActivity.sources.storageHistory.start(); }).catch((err: Error) => {
+  void getToken().then(() => { rmSync(join(CONFIG_DIR, "needs-login"), { force: true }); httpActivity.sources.backups.start(); httpActivity.sources.storageHistory.start(); }).catch((err: Error) => {
     createLogger("startup").error(`Authentication failed: ${err.message}. Run m365-proxy login, then restart.`);
     pool.close();
+    try { writeFileSync(join(CONFIG_DIR, "needs-login"), new Date().toISOString()); } catch { /* best effort: only the Windows watchdog reads it */ }
     process.exit(78); // configuration/auth recovery needs a human, not rapid retries
   });
   // Keep readiness valid across idle token expiry, without generating chat turns

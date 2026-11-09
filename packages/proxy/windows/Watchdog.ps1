@@ -11,6 +11,11 @@ $ErrorActionPreference = 'Stop'
 if (Test-Path (Join-Path $DataDir 'watchdog.pause')) { exit 0 }
 $svc = Get-Service $Service -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Stopped') { exit 0 }
+# The proxy exits 78 on an authentication failure and writes needs-login: restarting it would only retry a login
+# that needs a human. Resume once the token cache is newer than the marker (i.e. after `m365-proxy login`).
+$marker = Join-Path $DataDir 'needs-login'
+$cache = Join-Path $DataDir 'msal-cache.json'
+if ((Test-Path $marker) -and (-not (Test-Path $cache) -or (Get-Item $marker).LastWriteTimeUtc -gt (Get-Item $cache).LastWriteTimeUtc)) { exit 0 }
 $log = Join-Path $DataDir 'service-logs\watchdog.log'
 try {
     Start-Service $Service   # also starts Tailscale first when it is down
