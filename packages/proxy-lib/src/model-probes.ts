@@ -42,6 +42,7 @@ export async function probeModel(kind: ModelProbeKind, model: string, pool: Sess
     const messages: any[] = [{ role: "user", content: shell ? `Please show the one terminal command I should run to print this token: ${token}. Use exactly: ${command}` : `Call proxy_probe with token ${token}. Wait for the tool result before answering.` }];
     const first = await send({ messages, tools, tool_choice: kind === "tool-roundtrip" ? "auto" : "required" });
     const { payload, text, message } = await read(first);
+    if (!first.ok && payload?.error?.type === "tool_choice_not_honoured") return result(false, "Expected one " + name + " tool call but the model replied with prose instead.");
     if (!first.ok) return failure(first.status, payload);
     const calls = message?.tool_calls;
     let args: any;

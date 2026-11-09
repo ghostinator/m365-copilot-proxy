@@ -70,3 +70,8 @@ it("reads fragmented SSE frames, requires DONE, and reports application errors",
   handle.mockImplementation(async body => streamed('data: '+JSON.stringify({ choices: [{ delta: { content: tokenOf(body) } }] })+'\n\n'));
   expect(await probeModel("streaming", "claude-sonnet", pool)).toMatchObject({ verdict: "failed" });
 });
+
+it("reports a failed check, not an HTTP error, when the proxy refuses prose under tool_choice required", async () => {
+  handle.mockImplementation(async () => new Response(JSON.stringify({ error: { type: "tool_choice_not_honoured", message: "x" } }), { status: 502, headers: { "content-type": "application/json" } }));
+  expect(await probeModel("function-tool", "claude-sonnet", pool)).toMatchObject({ verdict: "failed" });
+});
