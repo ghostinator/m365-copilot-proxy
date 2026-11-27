@@ -47,6 +47,7 @@ export {
   getToneForModel,
   getAvailableModels,
   modelRouteChanges,
+  modelRouteSnapshot,
   getScenarioForTone,
   getScenarioForModel,
   isSonnet5Model,

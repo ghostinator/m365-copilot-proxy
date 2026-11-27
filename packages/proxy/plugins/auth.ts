@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
 import { getToken, createLogger, startAuthenticationMaintenance, enablePriorityAccessPersistence, CONFIG_DIR } from "@m365-copilot/core";
 import { pool } from "../server-pool";
-import { validateBind, httpActivity, proxyApiKeys } from "@m365-copilot/proxy-lib";
+import { accountGateway, validateBind, httpActivity, proxyApiKeys } from "@m365-copilot/proxy-lib";
 
 /**
  * Authenticate against M365 once, at server startup. A failure here throws and
@@ -13,6 +13,24 @@ export default defineNitroPlugin((app) => {
   process.env.HOST ??= "127.0.0.1";
   process.env.NITRO_HOST ??= process.env.HOST;
   validateBind(process.env.NITRO_HOST);
+  const gateway = accountGateway();
+  if (gateway) {
+    gateway.readiness();
+    httpActivity.sources.alerts.start();
+    httpActivity.sources.backups.start();
+    httpActivity.sources.storageHistory.start();
+    app.hooks.hook("close", async () => {
+      await gateway.close();
+      httpActivity.sources.storageHistory.close();
+      await httpActivity.sources.backups.close();
+      httpActivity.sources.alerts.close();
+      pool.close();
+      httpActivity.sources.flush();
+    });
+    process.once("exit", () => httpActivity.sources.close());
+    return;
+  }
+  if (process.env.M365_ACCOUNT_GATEWAY === "1") throw new Error("Account gateway mode requires the standalone launcher.");
   createLogger("startup").info(`Listening on ${process.env.NITRO_HOST}; API key ${proxyApiKeys.status().required ? "required" : "NOT required (loopback/explicitly allowed only)"}`);
   enablePriorityAccessPersistence(join(CONFIG_DIR, "priority-access.json"));
   httpActivity.sources.alerts.start();

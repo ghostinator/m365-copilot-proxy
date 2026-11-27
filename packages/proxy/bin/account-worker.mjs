@@ -25,6 +25,7 @@ if (process.argv.length === 3 && process.argv[2] === "--enroll" && !process.conn
       conversationId: request.assignmentId,
       signal,
       workerTrace,
+      allowModelFallback: false,
     }),
     close: () => pool.close(),
   });

@@ -151,6 +151,7 @@ const MODEL_TONES: Record<string, string> = {
 
 const operatorModelRoutes = startupModelRoutes(MODEL_TONES);
 export const modelRouteChanges = operatorModelRoutes.changes;
+export const modelRouteSnapshot = () => ({ version: 1 as const, routes: [...operatorModelRoutes.routes.values()].map(route => ({ ...route })) });
 
 export function getToneForModel(model: string): string {
   const exact = Object.hasOwn(MODEL_TONES, model) ? MODEL_TONES[model] : operatorModelRoutes.routes.get(model)?.tone;

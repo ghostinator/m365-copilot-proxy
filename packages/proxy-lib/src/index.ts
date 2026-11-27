@@ -19,6 +19,10 @@ import { proxyApiKeys } from "./api-keys.js";
 export { ApiKeyStore, proxyApiKeys } from "./api-keys.js";
 import { type ModelSessionOptions, getAvailableModels } from "@m365-copilot/core";
 import { SessionPool } from "./handler.js";
+import { accountGateway, gatewayError, type AccountGateway } from "./account-gateway.js";
+export { accountGateway, AccountGateway, registerAccountGateway } from "./account-gateway.js";
+export { AccountRoutingStore } from "./account-routing-policy.js";
+export { AffinityStore } from "./account-affinity.js";
 import { COMPLETION_PATHS, handleCompletionRequest, clientErrorForRequest } from './completion-request.js';
 export { handleCompletionRequest, clientErrorForRequest } from './completion-request.js';
 export { parseResponsesRequest } from './responses-adapter.js';
@@ -70,11 +74,11 @@ export const HEALTH_PAYLOAD = { status: "ok" } as const;
 // 1M output (in line with modern large-context models) so nothing client-side clips.
 // Override via env.
 /** Build the OpenAI-compatible `GET /v1/models` payload. */
-export function buildModelsPayload() {
+export function buildModelsPayload(models = getAvailableModels()) {
   const created = Math.floor(Date.now() / 1000);
   return {
     object: "list",
-    data: getAvailableModels().map((id) => ({
+    data: models.map((id) => ({
       id,
       object: "model",
       created,
@@ -88,6 +92,14 @@ export function buildModelsPayload() {
       max_output_tokens: modelCapabilities(id).maxTokens,
     })),
   };
+}
+
+export function modelsResponse(request: Request, gateway = accountGateway()): Response {
+  if (!gateway) return Response.json(buildModelsPayload());
+  const access = gateway.authorize(request.headers);
+  if (access instanceof Response) return access;
+  try { return Response.json(buildModelsPayload(gateway.availableModels(access.id)), { headers: { "Cache-Control": "no-store" } }); }
+  catch { return gatewayError(503, "Model policy is unavailable."); }
 }
 
 function withCors(res: Response, req: Request): Response {
@@ -105,7 +117,7 @@ function json(status: number, body: unknown): Response {
 /** A minimal Web fetch handler — the same shape Hono exposed via `app.fetch`. */
 export interface FetchApp {
   fetch(req: Request, connection?: { remoteAddress?: string }): Promise<Response>;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 /**
@@ -117,7 +129,7 @@ export interface FetchApp {
  * openclaw-plugin. The standalone server is the Nitro app in `@m365-copilot/proxy`,
  * whose routes reuse the same `handleChatCompletion` / `buildModelsPayload` helpers.
  */
-export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
+export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = accountGateway()): FetchApp {
   const pool = new SessionPool(sessionOptions);
   const activity = new HttpActivity();
   activity.sources.alerts.start();
@@ -128,12 +140,16 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
     const { pathname } = new URL(req.url);
     const method = req.method.toUpperCase();
 
-    const gate = requestGate(req, proxyApiKeys, remoteAddress);
+    const gate = requestGate(req, proxyApiKeys, remoteAddress, gateway);
     if (gate) return withCors(await clientErrorForRequest(req, gate), req);
     if (pathname.startsWith("/v1/proxy/download/")) return historyDownloads.consume(req);
     if (pathname === "/v1/proxy/operator") return operatorAction(req, activity);
     const draining = drainingResponse(req); if (draining) return withCors(await clientErrorForRequest(req, draining), req);
-    trace?.applicationKey(proxyApiKeys.authorize(req.headers).application);
+    if (trace && pathname.startsWith("/v1/")) {
+      const access = gateway ? gateway.authorize(req.headers) : proxyApiKeys.authorize(req.headers).application;
+      if (access instanceof Response) return withCors(await clientErrorForRequest(req, access), req);
+      trace.applicationKey(access);
+    }
     if (method === "POST" && pathname === "/v1/proxy/model-check") {
       let value: unknown;
       try { value = await readJsonBody(req.body, req.headers.get("content-length"), req.signal); }
@@ -155,18 +171,18 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
     }
 
     if (method === "GET" && ["/health", "/health/ready"].includes(pathname)) {
-      return withCors(readinessResponse(), req);
+      return withCors(readinessResponse(gateway), req);
     }
     if (method === "GET" && pathname === "/health/live") {
       return withCors(json(200, HEALTH_PAYLOAD), req);
     }
 
     if (method === "GET" && pathname === "/v1/models") {
-      return withCors(json(200, buildModelsPayload()), req);
+      return withCors(modelsResponse(req, gateway), req);
     }
 
     if (method === "POST" && COMPLETION_PATHS.includes(pathname)) {
-      return withCors(await handleCompletionRequest(req, pool, trace ?? undefined), req);
+      return withCors(await handleCompletionRequest(req, pool, trace ?? undefined, gateway), req);
     }
 
     return withCors(
@@ -175,10 +191,10 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   }
 
   return { async fetch(req, connection) {
-    const finish = activity.begin(req.method.toUpperCase(), new URL(req.url).pathname, (req.headers.get("x-m365-check") === "1" || new URL(req.url).pathname === "/v1/proxy/model-check"), connection?.remoteAddress, req.headers.get("user-agent") ?? undefined);
+    const finish = activity.begin(req.method.toUpperCase(), new URL(req.url).pathname, (!gateway && req.headers.get("x-m365-check") === "1" || new URL(req.url).pathname === "/v1/proxy/model-check"), connection?.remoteAddress, req.headers.get("user-agent") ?? undefined);
     try { const raw = await fetch(req, finish, connection?.remoteAddress); if (raw.status >= 400) finish?.errorBody(await raw.clone().text()); const response = trackHttpResponse(raw, finish); response.headers.set("X-M365-Proxy-Instance", activity.instance.id); response.headers.set("X-M365-Proxy-Version", activity.instance.version); return response; }
     catch (error) { finish?.(500); throw error; }
-  }, close: () => { pool.close(); activity.sources.close(); } };
+  }, close: () => { pool.close(); activity.sources.close(); return gateway?.close(); } };
 }
 
 export { AccountWorkerClient, accountDataRoot, accountModelFingerprint, accountProcessEnv, readAccountBinding, runAccountWorker, withAccountEnrollment } from "./account-worker.js";

@@ -251,7 +251,7 @@ export function formatDeltaMessages(messages: ParsedMessage[], history: ParsedMe
 export async function handleChatCompletion(
   body: ChatBody,
   pool: SessionPool,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace } = {},
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; allowModelFallback?: boolean } = {},
 ): Promise<Response> {
   const workerTrace = opts.workerTrace;
   // Clients (MCP bridges, Claude Code) put a JSON-Schema "$schema" URI on every tool; Ajv rejects 2020-12/2019-09/draft-04 and Copilot cannot compile it.
@@ -298,7 +298,7 @@ async function handleLocked(
   pool: SessionPool,
   conv: ConversationState,
   toolContracts: ReturnType<typeof compileToolContracts>,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; allowModelFallback?: boolean; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
 ): Promise<Response> {
   body = structuredClone(body);
   const { session } = conv;
@@ -315,7 +315,7 @@ async function handleLocked(
   // counts.
   const requestedBudget = meteredBudgetOf(requestedModel);
   const knownExhaustion = activePriorityAccessExhaustion(requestedBudget ?? requestedModel);
-  const fallbackModel = knownExhaustion && requestedBudget ? priorityAccessFallbackModel(requestedBudget) : null;
+  const fallbackModel = opts.allowModelFallback !== false && knownExhaustion && requestedBudget ? priorityAccessFallbackModel(requestedBudget) : null;
   if (knownExhaustion && !fallbackModel) {
     log.info(`Priority access exhausted (${knownExhaustion.window}) until ${knownExhaustion.resetsAt.toISOString()} — 429 without contacting M365`);
     workerTrace?.exhaustion(knownExhaustion.resetsAt.getTime());
@@ -592,7 +592,7 @@ async function handleLocked(
       if (exhausted) {
         const budget = meteredBudgetOf(model);
         if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? model, exhausted);
-        const fallback = budget && !priorityFallbackDone ? priorityAccessFallbackModel(budget) : null;
+        const fallback = opts.allowModelFallback !== false && budget && !priorityFallbackDone ? priorityAccessFallbackModel(budget) : null;
         if (fallback) {
           priorityFallbackDone = true;
           log.info(`Priority access exhausted (${exhausted.window}) — re-sending to ${fallback} (${PRIORITY_ACCESS_FALLBACK_ENV[budget!]}) in a fresh conversation`);
@@ -918,7 +918,7 @@ async function handleLocked(
   const includeUsage = !!body.stream_options?.include_usage;
   // M365 reports no token counts; ~4 chars/token (inline image data stripped) lets clients that budget context see non-zero usage.
   const promptChars = JSON.stringify(body.messages).replace(/data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "").length;
-  const usage = (output = "") => buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, lastMetering, Math.ceil(promptChars / 4), Math.ceil(output.length / 4));
+  const usage = (output = "") => buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, workerTrace ? undefined : lastMetering, Math.ceil(promptChars / 4), Math.ceil(output.length / 4));
 
   function acknowledge(p: Exclude<Produced, { kind: "error" }>) {
     const reply = p.kind === "tools"
@@ -1013,7 +1013,10 @@ async function handleLocked(
           // client still has to tell a priority-access wall (back off until the
           // reset) from a transient upstream failure (retry now), and the status
           // code it would have read is gone once HTTP 200 is committed.
-          try {
+          if (workerTrace) {
+            message = status === 429 ? "The allowance for the requested model is exhausted." : "The requested model is temporarily unavailable.";
+            type = status === 429 ? "rate_limit_error" : "upstream_error";
+          } else try {
             const parsed = JSON.parse(await p.resp.text())?.error;
             if (parsed?.message) message = parsed.message;
             if (parsed?.type) type = parsed.type;

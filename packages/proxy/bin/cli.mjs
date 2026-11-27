@@ -44,7 +44,11 @@ function settings() {
   }
   if (config.apiKey && !process.env.M365_API_KEY) process.env.M365_API_KEY = config.apiKey;
   if (config.allowedOrigins && !process.env.M365_ALLOWED_ORIGINS) process.env.M365_ALLOWED_ORIGINS = config.allowedOrigins.join(",");
-  return { host, port };
+  if (config.accountGateway !== undefined && typeof config.accountGateway !== "boolean") throw new Error("server.json accountGateway must be a boolean");
+  const gatewayOverride = process.env.M365_ACCOUNT_GATEWAY;
+  if (gatewayOverride !== undefined && gatewayOverride !== "0" && gatewayOverride !== "1") throw new Error("M365_ACCOUNT_GATEWAY must be 0 or 1");
+  const accountGateway = gatewayOverride === undefined ? config.accountGateway === true : gatewayOverride === "1";
+  return { host, port, accountGateway };
 }
 
 function run(executable, args, options = {}) {
@@ -122,7 +126,7 @@ export async function main(args) {
   }
   const config = settings();
   const runtime = await import(runtimeUrl.href);
-  runtime.validateBind(config.host);
+  runtime.validateBind(config.host, runtime.proxyApiKeys, config.accountGateway);
   if(command==='update'){
     if(!['apply','rollback'].includes(args[1])||args.length!==2)throw Error('Use update apply or update rollback');
     const host=['0.0.0.0','::'].includes(config.host)?'127.0.0.1':config.host,base='http://'+(host.includes(':')?'['+host+']':host)+':'+config.port;
@@ -257,5 +261,18 @@ export async function main(args) {
   });
   if (existsSync(join(dataDir, "history-maintenance.lock"))) throw new Error("History restore maintenance is in progress. Inspect the lock before starting.");
   runtime.registerServiceController(serviceController({ root, launcher, dataDir, instance }));
-  await import(pathToFileURL(join(root, ".output/server/index.mjs")).href);
+  let gateway;
+  if (config.accountGateway) {
+    const routing = new runtime.AccountRoutingStore(dataDir);
+    routing.read();
+    gateway = new runtime.AccountGateway({
+      keys: runtime.proxyApiKeys, routing, affinity: new runtime.AffinityStore(dataDir),
+      workers: new runtime.AccountWorkerClient({
+        dataDir, workerPath: join(root, "bin/account-worker.mjs"), modelCatalog: runtime.modelRouteSnapshot,
+      }),
+    });
+    runtime.registerAccountGateway(gateway);
+  }
+  try { await import(pathToFileURL(join(root, ".output/server/index.mjs")).href); }
+  catch (error) { await gateway?.close(); throw error; }
 }

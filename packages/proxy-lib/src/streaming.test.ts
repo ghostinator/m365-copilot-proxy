@@ -965,7 +965,7 @@ describe("Priority access (Opus 5.5, Sonnet 5.5): OutOfCredits, remembering it, 
   const REFUSAL = { fullText: WEEKLY, result: { value: "OutOfCredits", message: WEEKLY } };
   const CALL = { fullText: "```bash\nls\n```", metering: { ClaudeOpusQueryDaily: 12, ClaudeOpusQuery75: 30 } };
 
-  async function send(model = "claude-opus", content = `list files ${Math.random()}`, stream = false) {
+  async function send(model = "claude-opus", content = `list files ${Math.random()}`, stream = false, options?: Parameters<typeof handleChatCompletion>[2]) {
     scripted.result = null;
     scripted.texts = [];
     scripted.models = [];
@@ -975,7 +975,7 @@ describe("Priority access (Opus 5.5, Sonnet 5.5): OutOfCredits, remembering it, 
       model, stream, tools,
       messages: [{ role: "system", content: "sys" }, { role: "user", content }],
     });
-    return handleChatCompletion(body, pool);
+    return handleChatCompletion(body, pool, options);
   }
   let pool = new SessionPool();
 
@@ -1003,6 +1003,17 @@ describe("Priority access (Opus 5.5, Sonnet 5.5): OutOfCredits, remembering it, 
     expect(err.code).toBe("priority_access_exhausted");
     expect(err.param).toBe("week");
     expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+  });
+
+  it("never substitutes a model for an isolated worker when priority access runs out", async () => {
+    process.env.M365_OPUS_FALLBACK_MODEL = "claude-opus-4.8";
+    scripted.queue = [REFUSAL, CALL];
+    const response = await send("claude-opus", "isolated request", false, { allowModelFallback: false });
+    expect(response.status).toBe(429);
+    expect(scripted.models).toEqual(["claude-opus"]);
+    const next = await send("claude-opus", "different request", false, { allowModelFallback: false });
+    expect(next.status).toBe(429);
+    expect(scripted.models).toEqual([]);
   });
 
   it("then answers later metered Opus requests itself, without an M365 turn", async () => {

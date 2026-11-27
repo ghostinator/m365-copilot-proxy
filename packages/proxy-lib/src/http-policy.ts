@@ -1,3 +1,4 @@
+import { accountGateway, gatewayError, type AccountGateway } from "./account-gateway.js";
 import { clientAuthorization, proxyApiKeys, type ApiKeyStore } from "./api-keys.js";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
@@ -14,7 +15,8 @@ export function modelCapabilities(id: string) {
   return { reasoning: /Reasoning/i.test(tone), input: ["text", "image"], contextWindow: positiveInt(process.env.M365_CONTEXT_WINDOW, 1_000_000), maxTokens: positiveInt(process.env.M365_MAX_OUTPUT_TOKENS, 1_000_000) };
 }
 
-export function readinessResponse(): Response {
+export function readinessResponse(gateway = accountGateway()): Response {
+  if (gateway) return gateway.readiness();
   const state = authenticationStatus();
   return Response.json(state, { status: state.status === "ready" ? 200 : 503, headers: { "Cache-Control": "no-store" } });
 }
@@ -24,7 +26,7 @@ export function corsHeaders(req: Request): Record<string, string> {
   if (!origin) return {};
   const allowed = (process.env.M365_ALLOWED_ORIGINS ?? "").split(",").map(s => s.trim()).filter(Boolean);
   if (origin !== new URL(req.url).origin && !allowed.includes(origin)) return {};
-  return { "Access-Control-Allow-Origin": origin, "Vary": "Origin", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Conversation-Id, X-Api-Key, Anthropic-Version, Anthropic-Beta" };
+  return { "Access-Control-Allow-Origin": origin, "Vary": "Origin", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Conversation-Id, X-M365-New-Conversation, X-Api-Key, Anthropic-Version, Anthropic-Beta" };
 }
 
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i;
@@ -59,7 +61,7 @@ function dashboardReadIps(): string[] {
   });
 }
 
-export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remoteAddress?: string): Response | null {
+export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remoteAddress?: string, gateway: AccountGateway | undefined = accountGateway()): Response | null {
   const { hostname, pathname } = new URL(req.url);
   let allowlisted: boolean;
   try {
@@ -69,17 +71,24 @@ export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remo
   } catch {
     return Response.json({ error: { type: "configuration_error", message: "Dashboard IP allowlist configuration is invalid" } }, { status: 503 });
   }
-  const dashboardRead = allowlisted && req.method === "GET" && DASHBOARD_READ_PATHS.has(pathname);
+  const dashboardRead = !gateway && allowlisted && req.method === "GET" && DASHBOARD_READ_PATHS.has(pathname);
   if (!hostAllowed(hostname)) {
     let keyless = false;
-    try { keyless = keys.authorize(new Headers()).allowed; } catch { /* key configuration errors are reported below */ }
+    try { keyless = !gateway && keys.authorize(new Headers()).allowed; } catch { /* key configuration errors are reported below */ }
     if (keyless || dashboardRead) return Response.json({ error: { type: "misdirected_request", message: "Unrecognised Host header. Add this name to M365_ALLOWED_HOSTS, or require an API key." } }, { status: 421 });
   }
   if (req.headers.has("origin") && !corsHeaders(req)["Access-Control-Allow-Origin"]) return Response.json({ error: { type: "forbidden_origin", message: "This browser origin is not allowed" } }, { status: 403 });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
   if (!pathname.startsWith("/v1/")) return null;
+  if (!gateway && process.env.M365_ACCOUNT_GATEWAY === "1") return gatewayError(503, "Account gateway mode requires the standalone launcher.");
+  if (gateway && pathname !== OPERATOR_PATH) {
+    const access = gateway.authorize(req.headers);
+    if (access instanceof Response) return access;
+    if (pathname.startsWith("/v1/proxy/")) return gatewayError(403, "This management endpoint is unavailable in account gateway mode.");
+    return null;
+  }
   if (req.method === "GET" && /^\/v1\/proxy\/download\/[A-Za-z0-9_-]{43}$/.test(pathname)) return null; // One-use, expiring download capability is checked by its handler.
-  const requiresApplication = allowlisted && (pathname === OPERATOR_PATH || (req.method !== "GET" && req.method !== "HEAD"));
+  const requiresApplication = !gateway && allowlisted && (pathname === OPERATOR_PATH || (req.method !== "GET" && req.method !== "HEAD"));
   if (pathname === OPERATOR_PATH && !requiresApplication) return null; // Dedicated operator grant is checked by this route.
   try {
     const access = keys.authorize(req.headers);
@@ -97,9 +106,9 @@ export function callerIdentity(headers: Headers): string {
   return createHash("sha256").update(clientAuthorization(headers) ?? "local").digest("hex");
 }
 
-export function validateBind(host: string, keys: ApiKeyStore = proxyApiKeys): void {
+export function validateBind(host: string, keys: ApiKeyStore = proxyApiKeys, gateway = !!accountGateway()): void {
   dashboardReadIps();
   if (!host || /[\s/'";]/.test(host)) throw new Error("Invalid bind host");
-  if (!isLoopbackHost(host) && !keys.status().required && process.env.M365_ALLOW_KEYLESS_BIND !== "1")
+  if (!isLoopbackHost(host) && !gateway && !keys.status().required && process.env.M365_ALLOW_KEYLESS_BIND !== "1")
     throw new Error(`Refusing to listen on ${host} without an API key: anyone who can reach it would spend your Copilot licence. Set M365_API_KEY (or require an application key), or set M365_ALLOW_KEYLESS_BIND=1 to accept the risk.`);
 }

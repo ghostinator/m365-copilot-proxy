@@ -1,3 +1,5 @@
+import { accountGateway, type AccountGateway } from './account-gateway.js';
+import type { ApplicationKey } from './api-keys.js';
 import { ChatCompletionRequest } from './schemas.js';
 import { SessionPool, handleChatCompletion } from './handler.js';
 import { clientProfiles } from './client-profiles.js';
@@ -19,11 +21,20 @@ export async function clientErrorForRequest(request: Request, response: Response
 }
 
 /** Share profiles, request limits, admission and session identity across protocols. */
-export async function handleCompletionRequest(request: Request, pool: SessionPool, activity?: RequestTrace): Promise<Response> {
+export async function handleCompletionRequest(request: Request, pool: SessionPool, activity?: RequestTrace, gateway: AccountGateway | undefined = accountGateway()): Promise<Response> {
   const path = new URL(request.url).pathname;
+  let authorization: ApplicationKey | undefined;
+  if (gateway) {
+    const access = gateway.authorize(request.headers);
+    if (access instanceof Response) return clientErrorForRequest(request, access);
+    authorization = access;
+  }
   let parsed;
+  let modelOmitted = false;
   try {
-    const value = clientProfiles.apply(await readJsonBody(request.body, request.headers.get('content-length'), request.signal), request.headers);
+    const raw = await readJsonBody(request.body, request.headers.get('content-length'), request.signal);
+    const value = gateway ? raw : clientProfiles.apply(raw, request.headers);
+    modelOmitted = !!value && typeof value === 'object' && !('model' in value);
     parsed = path === '/v1/responses' ? parseResponsesRequest(value)
       : path === '/v1/messages' ? parseMessagesRequest(value)
       : { body: ChatCompletionRequest.parse(value), adapt: async (response: Response) => response };
@@ -36,6 +47,7 @@ export async function handleCompletionRequest(request: Request, pool: SessionPoo
       status: /size limit/.test(message) ? 413 : 400, headers: { Connection: 'close' },
     }));
   }
+  if (gateway && authorization) return gateway.complete(request, parsed, authorization, activity, modelOmitted);
   return parsed.adapt(await handleChatCompletion(parsed.body, pool, {
     activity, signal: request.signal, conversationId: request.headers.get('x-conversation-id') ?? undefined,
     callerId: callerIdentity(request.headers),

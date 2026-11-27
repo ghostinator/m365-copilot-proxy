@@ -3,7 +3,7 @@ import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getAvailableModels, getScenarioForModel, getToneForModel, requestUsesAgent, withLoginLock } from "@m365-copilot/core";
+import { atomicWritePrivate, getAvailableModels, getScenarioForModel, getToneForModel, meteredAllowance, meteredBudgetOf, requestUsesAgent, withLoginLock } from "@m365-copilot/core";
 import type { z } from "zod/v4";
 import { modelCapabilities } from "./http-policy.js";
 import type { WorkerAvailability } from "./account-routing-policy.js";
@@ -102,7 +102,7 @@ export function withAccountEnrollment<T>(directory: string, enroll: (profile: st
   });
 }
 
-const PRIVATE_ENV = /^(?:M365_(?:DATA_DIR|BOUND_ACCOUNT_KEY|CACHE_FILE|SECRETS_FILE|BROWSER_PROFILE|LOG_FILE|FRAME_DIR|FRAMING_FILE|API_KEY(?:_.*)?|ENABLE_INTERACTIVE_APPROVAL|INTERACTIVE_TIMEOUT_MS|NO_INTERACTIVE|ALLOWED_.*|DASHBOARD_.*|OPUS_FALLBACK_MODEL|SONNET_FALLBACK_MODEL|SUPERVISOR_PID)|NODE_OPTIONS)$/i;
+const PRIVATE_ENV = /^(?:M365_(?:DATA_DIR|BOUND_ACCOUNT_KEY|CACHE_FILE|SECRETS_FILE|BROWSER_PROFILE|LOG_FILE|FRAME_DIR|FRAMING_FILE|API_KEY(?:_.*)?|ENABLE_INTERACTIVE_APPROVAL|INTERACTIVE_TIMEOUT_MS|NO_INTERACTIVE|ALLOWED_.*|DASHBOARD_.*|ACCOUNT_GATEWAY|OPUS_FALLBACK_MODEL|SONNET_FALLBACK_MODEL|SUPERVISOR_PID)|NODE_OPTIONS)$/i;
 
 export function accountProcessEnv(dataDir: string, accountKey?: string): NodeJS.ProcessEnv {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PRIVATE_ENV.test(name)));
@@ -154,7 +154,7 @@ export class AccountWorkerClient {
   private readonly workers = new Map<string, Worker>();
   private closing?: Promise<void>;
 
-  constructor(private readonly options: { dataDir: string; workerPath: string; modelFingerprint?: () => string }) {}
+  constructor(private readonly options: { dataDir: string; workerPath: string; modelFingerprint?: () => string; modelCatalog?: () => unknown }) {}
 
   status(accountId: string): WorkerAvailability {
     if (this.closing) return { state: "unavailable" };
@@ -169,6 +169,10 @@ export class AccountWorkerClient {
     if (accountKey !== launch.binding) {
       worker.availability = { state: "sign-in-required" };
       launch.intentional = true;
+      launch.child.kill();
+    }
+    if (worker.availability.state === "ready" && (this.options.modelFingerprint ?? accountModelFingerprint)() !== launch.fingerprint) {
+      worker.availability = { state: "unavailable" };
       launch.child.kill();
     }
     return structuredClone(worker.availability);
@@ -195,6 +199,9 @@ export class AccountWorkerClient {
       return worker.availability = { state: "sign-in-required" };
     }
     const fingerprint = (this.options.modelFingerprint ?? accountModelFingerprint)();
+    if (this.options.modelCatalog) {
+      atomicWritePrivate(join(directory, "model-routes.json"), JSON.stringify(this.options.modelCatalog()) + "\n");
+    }
     const forkOptions: ForkOptions & { windowsHide: boolean } = {
       serialization: "advanced", execArgv: [], windowsHide: true,
       stdio: ["ignore", "ignore", "ignore", "ipc"],
@@ -292,7 +299,6 @@ export class AccountWorkerClient {
       if (cancelled) return;
       cancelled = true;
       const reason = signal?.reason ?? new DOMException("Worker request cancelled", "AbortError");
-      reject(reason);
       controller.error(reason);
       this.send(launch, { type: "cancel", requestId });
       cancelTimer = setTimeout(() => launch.child.kill(), CLOSE_TIMEOUT);
@@ -324,11 +330,23 @@ export class AccountWorkerClient {
             return;
           }
           clean();
-          const reset = result.quota?.exhaustedUntil;
-          if (reset !== undefined && result.status === 429 && result.model === body.model) {
-            worker.availability.exhaustedUntilByModel = { ...worker.availability.exhaustedUntilByModel, [result.model]: reset };
+          if (result.model === body.model) {
+            const budget = meteredBudgetOf(result.model);
+            const allowance = budget ? meteredAllowance(result.quota?.metering, budget) : null;
+            let reset = result.status === 429 ? result.quota?.exhaustedUntil : undefined;
+            if (reset === undefined && (allowance?.daily === 0 || allowance?.weekly === 0)) {
+              const now = new Date();
+              // Recheck at UTC rollover when the worker has no authoritative reset.
+              reset = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+            }
+            if (reset !== undefined) {
+              const models = budget ? getAvailableModels().filter(model => meteredBudgetOf(model) === budget) : [result.model];
+              worker.availability.exhaustedUntilByModel = {
+                ...worker.availability.exhaustedUntilByModel, ...Object.fromEntries(models.map(model => [model, reset])),
+              };
+            }
           }
-          if (!sentHeaders) reject(unavailable());
+          if (!sentHeaders) reject(cancelled ? signal?.reason ?? new DOMException("Worker request cancelled", "AbortError") : unavailable());
           if (!cancelled && !streamFailed) controller.close();
           finish(result);
         } else if (frame.type === "error" && !cancelled) {
