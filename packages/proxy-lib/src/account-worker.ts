@@ -31,6 +31,14 @@ export interface WorkerCompletion {
   quota?: { exhaustedUntil?: number | null; metering?: Record<string, number> };
 }
 
+/** Terminal quota evidence can survive a cancelled client response. */
+export function workerQuotaReset(completion: WorkerCompletion): number | null | undefined {
+  const reset = completion.quota?.exhaustedUntil;
+  if (reset === null) return null;
+  if (typeof reset === "number" && Number.isSafeInteger(reset) && reset > Date.now() && reset <= 8_640_000_000_000_000) return reset;
+  return undefined;
+}
+
 export interface WorkerReply {
   status: number;
   headers: Headers;
@@ -343,7 +351,7 @@ export class AccountWorkerClient {
           if (result.model === body.model) {
             const budget = meteredBudgetOf(result.model);
             const allowance = budget ? meteredAllowance(result.quota?.metering, budget) : null;
-            let reset = result.status === 429 ? result.quota?.exhaustedUntil : undefined;
+            let reset = workerQuotaReset(result);
             if (reset === undefined && (allowance?.daily === 0 || allowance?.weekly === 0)) {
               const now = new Date();
               // Recheck at UTC rollover when the worker has no authoritative reset.

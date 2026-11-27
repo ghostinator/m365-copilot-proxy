@@ -9,9 +9,21 @@ export const keyManagementHtml = `<fieldset id="key-management" disabled><legend
 export const operationsScript = String.raw`
 let operatorToken='',operatorExpiry=0,operatorBusy=false,operatorTimer=null,operatorLoginGeneration=0;
 function dismissCreatedKey(){el('created-key-token').value='';el('created-key').hidden=true}
+function clearGatewayOperatorView(){
+  requestId++;controller?.abort();busy=false;keyEpoch++;checkController?.abort();checking=false;autoChecked=false;
+  clearStatus('Operator view locked.');
+  for(const id of ['managed-key','activity-model','request-key','source-filter','alerts-model-options']){
+    el(id).replaceChildren();el(id).value='';
+  }
+  for(const id of ['key-label','key-new-label','request-id','backup-choice'])el(id).value='';
+  for(const id of ['service-drain','storage-history-status','key-action-status','export-status','scope-warning'])el(id).textContent='';
+  el('key-revoke-confirm').checked=false;el('request-export').disabled=true;el('run-checks').disabled=true;
+  el('service-state').textContent='Unlock operator access to inspect sign-in startup.';
+  appliedRequestId='';historyOffset=0;errorOffset=0;backupOffset=0;backupTotal=0;
+}
 function lockOperator(message='Management locked. Application access is unchanged.'){
   resetConversationRecording();
-  if(dashboardGateway){requestId++;controller?.abort();busy=false;keyEpoch++;checkController?.abort();checking=false;autoChecked=false;clearStatus('Operator view locked.');el('service-state').textContent='Unlock operator access to inspect sign-in startup.';el('service-drain').textContent='';el('storage-history-status')?.replaceChildren()}
+  if(dashboardGateway)clearGatewayOperatorView();
   accountRoutingAccess(false);
   modelRouteAccess(false);
   maintenanceAccess(false);operatorLoginGeneration++;for(const id of ['admin-password','admin-new-password','admin-confirm-password'])el(id).value='';el('admin-settings').disabled=true;el('admin-revoke-confirm').checked=false;
@@ -27,7 +39,7 @@ async function operatorCommand(command){
   const result=await response.json();if(grant!==operatorToken)throw Error('Management was locked while the operation was running.');if(!response.ok){if(response.status===403)lockOperator();throw Error(result.error?.message||'Operator command failed (HTTP '+response.status+').')}return result;
 }
 function renderService(s){if(!s)return;el('service-drain').textContent=s.phase==='running'?(s.message||''):s.phase+': '+s.message;if(s.startup)el('service-state').textContent=s.startup.supported?(s.startup.installed?'User startup: '+(s.startup.enabled?'enabled':'disabled')+' · '+s.startup.state:'User startup: not installed'):'Startup controls support Windows sign-in tasks and Linux user systemd units.'}
-async function managementAction(action){if(operatorBusy)return;operatorBusy=true;try{const result=await operatorCommand(action);renderService(result);if(action.action==='key-create'){el('created-key-token').value=result.token;el('created-key').hidden=false;el('key-label').value='';el('key-action-status').textContent='Key created. Access mode was preserved; save the token now.'}else if(action.action.startsWith('key-')){el('key-action-status').textContent='Key updated. Changes apply to new requests.';el('key-revoke-confirm').checked=false;el('key-new-label').value=''}else el('operator-message').textContent=action.action==='restart'?'Restart requested. Waiting for admitted work; the dashboard will reconnect.':'Service settings updated.';refreshHistory(false)}catch(error){el('operator-message').textContent=error.message;el('key-action-status').textContent=error.message}finally{operatorBusy=false}}
+async function managementAction(action){if(operatorBusy)return;operatorBusy=true;const generation=operatorLoginGeneration;try{const result=await operatorCommand(action);renderService(result);if(action.action==='key-create'){el('created-key-token').value=result.token;el('created-key').hidden=false;el('key-label').value='';el('key-action-status').textContent='Key created. Access mode was preserved; save the token now.'}else if(action.action.startsWith('key-')){el('key-action-status').textContent='Key updated. Changes apply to new requests.';el('key-revoke-confirm').checked=false;el('key-new-label').value=''}else el('operator-message').textContent=action.action==='restart'?'Restart requested. Waiting for admitted work; the dashboard will reconnect.':'Service settings updated.';refreshHistory(false)}catch(error){if(!dashboardGateway||generation===operatorLoginGeneration){el('operator-message').textContent=error.message;el('key-action-status').textContent=error.message}}finally{operatorBusy=false}}
 async function activateOperator(token,expiresAt){
   operatorToken=token;operatorExpiry=expiresAt;operatorBusy=true;
   try{await operatorCommand({action:'unlock'});maintenanceAccess(true);renderProfiles(await operatorCommand({action:'profile-list'}));renderUpdates(await operatorCommand({action:'update-status'}));notificationAccess(true);backupScheduleAccess(true);alertAccess(true);el('admin-settings').disabled=false;el('backup-status').textContent='Refresh the backup list or create a verified snapshot.';el('history-controls').disabled=false;el('history-export').disabled=false;el('key-management').disabled=false;el('service-controls').disabled=false;modelRouteAccess(true);el('operator-message').textContent='Management unlocked until '+new Date(operatorExpiry).toLocaleString()+'. Lock signs out this session; reloading requires sign-in again.';operatorTimer=setTimeout(()=>lockOperator('Session expired. Sign in again.'),Math.max(0,operatorExpiry-Date.now()));await loadAccountRouting();if(dashboardGateway){refreshHistory(false);void loadModelInfo()}renderService(await operatorCommand({action:'status'}));renderNotifications(await operatorCommand({action:'notifications-status',offset:0}));renderBackupSchedule(await operatorCommand({action:'backup-schedule-status',offset:0}))}catch(error){lockOperator(error.message)}finally{operatorBusy=false}

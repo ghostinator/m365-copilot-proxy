@@ -172,13 +172,18 @@ it("retains observed quota reset evidence for only the worker that reported it",
   await reader.read();
   await reader.cancel();
   const exhaustedUntil = Date.now() + 60_000;
-  f.done.resolve({ status: 429, model, upstreamAttempts: 1, upstreamFailures: 1, quota: { exhaustedUntil } });
+  f.done.resolve({ status: 499, model, upstreamAttempts: 1, upstreamFailures: 1, quota: { exhaustedUntil } });
   await new Promise(resolve => setImmediate(resolve));
   const observations = new UsageObservations(f.directory);
   expect(observations.snapshot(gatewayObservationKey("beta")).exhaustion).toBeUndefined();
   expect(observations.snapshot(gatewayObservationKey("alpha")).exhaustion).toEqual({ opus: exhaustedUntil });
   expect(f.gateway.accountStatus("alpha").exhaustedUntilByModel?.[model]).toBe(exhaustedUntil);
   expect(f.gateway.accountStatus("beta").exhaustedUntilByModel?.[model]).toBeUndefined();
+  const status = await (await f.get("/v1/proxy/status", f.signed)).json();
+  expect(status.sources.recent[0]).toMatchObject({ status: 499, applicationStatus: 499, outcome: "cancelled" });
+  const denied = await f.post("/v1/chat/completions", { model, messages: [{ role: "user", content: "fresh conversation" }] }, f.auth(f.first));
+  expect(denied.status).toBe(429);
+  expect(f.workers.run).toHaveBeenCalledTimes(1);
 });
 
 it("retains assignment without inventing attempts when a worker disappears", async () => {
@@ -197,8 +202,8 @@ it("clears account labels, preview and selected quota view on lock and ignores l
   const elements = new Map<string, any>();
   const el = (id: string) => {
     if (!elements.has(id)) elements.set(id, {
-      textContent: "", value: "", children: [], dataset: {}, options: [], style: {},
-      setAttribute() {}, addEventListener() {}, querySelectorAll() { return []; },
+      textContent: "", value: "", children: [], dataset: {}, options: [], style: {}, listeners: {} as Record<string, () => Promise<void>>,
+      setAttribute() {}, addEventListener(event: string, callback: () => Promise<void>) { this.listeners[event] = callback; }, querySelectorAll() { return []; },
       replaceChildren(...children: unknown[]) { this.children = children; this.options = children; },
     });
     return elements.get(id);
@@ -210,12 +215,36 @@ it("clears account labels, preview and selected quota view on lock and ignores l
   el("routing-diff").textContent = "Private Alpha";
   el("model-account").replaceChildren("Private Alpha");
   el("model-info-details").replaceChildren("Daily remaining: 8");
+  const privateKeyId = "312fc782-4448-486c-9e77-3dc453bd4267";
+  el("managed-key").replaceChildren({ value: privateKeyId, textContent: "Other private app" });
+  el("managed-key").value = privateKeyId;
+  el("activity-model").replaceChildren({ value: "private-operator-route", textContent: "private-operator-route" });
+  el("activity-model").value = "private-operator-route";
+  el("request-id").value = privateKeyId;
+  el("export-status").textContent = "Exported 42 shared records";
+  el("scope-warning").textContent = "Operator listener details";
+  el("listeners").replaceChildren("Private listener");
   const late = Promise.withResolvers<object>();
-  Object.assign(context, { late: late.promise });
-  const reading = runInContext("dashboardGateway=true; operatorToken='fixture'; operatorCommand=()=>late; loadAccountRouting()", context);
-  runInContext("lockOperator()", context);
+  const lateChecks = Promise.withResolvers<Response>();
+  const lateExport = Promise.withResolvers<object>();
+  Object.assign(context, { late: late.promise, lateChecks: lateChecks.promise, lateExport: lateExport.promise });
+  const reading = runInContext("dashboardGateway=true; operatorToken='fixture'; operatorCommand=command=>command.action==='export-create'?lateExport:late; loadAccountRouting()", context);
+  const checking = runInContext("fetch=()=>lateChecks; runChecks(false)", context);
+  runInContext("busy=false", context);
+  const exporting = el("history-export").listeners.click();
+  runInContext("fetch=()=>new Promise(()=>{}); lockOperator()", context);
   late.resolve({ enabled: true, revision: "late", accounts: [{ id: "alpha", label: "Private Alpha" }], policy: {} });
-  await reading;
+  lateChecks.resolve(Response.json({ listeners: [{ host: "late secret listener", port: 41, pid: 42 }] }));
+  lateExport.reject(new Error("Late shared export metadata"));
+  await Promise.all([reading, checking, exporting]);
+  expect(el("managed-key").children).toEqual([]);
+  expect(el("managed-key").value).toBe("");
+  expect(el("activity-model").children).toEqual([]);
+  expect(el("request-id").value).toBe("");
+  expect(el("export-status").textContent).toBe("");
+  expect(el("request-export").disabled).toBe(true);
+  expect(el("scope-warning").textContent).toBe("");
+  expect(el("listeners").children).toEqual([]);
   expect(el("routing-label").value).toBe("");
   expect(el("routing-diff").textContent).toBe("");
   expect(el("model-account").children).toEqual([]);

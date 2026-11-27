@@ -4,7 +4,7 @@ import { boundedBytes, getAvailableModels, meteredBudgetOf } from "@m365-copilot
 import { AffinityConflict, makeAffinityInput, type AffinityStore } from "./account-affinity.js";
 import { chooseAccount, legacyAccountFor, permittedAccounts, type AccountRoutingStore, type RoutingPolicy } from "./account-routing-policy.js";
 import { gatewayObservationKey, UsageObservations } from "./usage-observations.js";
-import type { AccountWorkerClient, WorkerCompletion } from "./account-worker.js";
+import { workerQuotaReset, type AccountWorkerClient, type WorkerCompletion } from "./account-worker.js";
 import type { ApiKeyStore, ApplicationKey } from "./api-keys.js";
 import type { ClientAdapterRequest } from "./client-adapter-types.js";
 import type { RequestTrace } from "./http-activity.js";
@@ -183,9 +183,9 @@ export class AccountGateway {
         workerCompletion = info;
         trace?.result(info.status);
         if (info.model !== model) return;
-        allowanceExhausted = info.status === 429 && info.quota?.exhaustedUntil !== undefined;
+        const reset = workerQuotaReset(info);
+        allowanceExhausted = info.status === 429 && reset !== undefined;
         trace?.accountAttempts?.(model, info.upstreamAttempts, info.upstreamFailures);
-        const reset = info.status === 429 ? info.quota?.exhaustedUntil : undefined;
         if (this.options.routing.path && (info.quota?.metering || typeof reset === "number")) {
           this.observations.record(gatewayObservationKey(assignment.accountId), model, model, info.quota?.metering, Date.now(), reset ?? undefined);
         }

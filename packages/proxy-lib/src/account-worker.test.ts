@@ -50,7 +50,9 @@ beforeEach(() => {
       }
       if (frame.type === 'cancel') {
         appendFileSync(join(root,'requests'), 'cancel\\n');
-        send({type:'done', completion:{status:499, upstreamAttempts:1, upstreamFailures:0, model:'gpt-5.5'}});
+        const quota = requestId === 'known-reset' ? {exhaustedUntil: Date.UTC(2099,0,1)}
+          : requestId === 'invalid-reset' ? {exhaustedUntil: 'invalid'} : undefined;
+        send({type:'done', completion:{status:499, upstreamAttempts:1, upstreamFailures:0, model:'gpt-5.5', quota}});
       }
       if (frame.type === 'close') process.disconnect();
     });
@@ -139,6 +141,20 @@ describe("account workers", () => {
       expect(await new Response(reply.body).text()).toBe(id);
       expect((await reply.completion).quota?.exhaustedUntil).toBe(reset);
     }
+  });
+
+  it("retains a valid reset discovered before the client cancelled", async () => {
+    await workers.start("alpha");
+    await workers.start("beta");
+    const invalid = await workers.run("beta", { ...request, requestId: "invalid-reset" });
+    await invalid.body.cancel();
+    expect((await invalid.completion).status).toBe(499);
+    expect(workers.status("beta").exhaustedUntilByModel).toBeUndefined();
+    const known = await workers.run("alpha", { ...request, requestId: "known-reset" });
+    await known.body.cancel();
+    expect((await known.completion).status).toBe(499);
+    expect(workers.status("alpha").exhaustedUntilByModel?.["gpt-5.5"]).toBe(Date.UTC(2099, 0, 1));
+    expect(workers.status("beta").exhaustedUntilByModel).toBeUndefined();
   });
 
   it("retires a stale registry only after the admitted stream finishes", async () => {
