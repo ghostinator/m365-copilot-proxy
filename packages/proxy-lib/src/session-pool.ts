@@ -8,6 +8,11 @@ type Message = Body["messages"][number];
 export function messageDigest(m: Message): string {
   return createHash("sha256").update(JSON.stringify({ role: m.role, content: m.content ?? null, tool_call_id: m.tool_call_id, name: m.name, tool_calls: m.tool_calls?.map(t => ({ id: t.id, name: t.function.name, arguments: t.function.arguments })) })).digest("hex");
 }
+export function toolScope(tools: Body["tools"], identity: string): string {
+  const schemas = (tools ?? []).map(t => [t.function.name, t.function.parameters]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return JSON.stringify([identity, schemas]);
+}
+
 export interface ConversationState {
   session: ModelSession;
   sentMessageCount: number;
@@ -58,8 +63,7 @@ export class SessionPool {
   resolve(messages: Message[], tools?: Body["tools"], identity = ""): ConversationState {
     const now = Date.now();
     for (const [id, state] of this.conversations) if (now - state.lastAccessedAt > 30 * 60_000) this.conversations.delete(id);
-    const toolSchemas = (tools ?? []).map(t => [t.function.name, t.function.parameters]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-    const scope = JSON.stringify([identity, toolSchemas]);
+    const scope = toolScope(tools, identity);
     const digests = messages.map(messageDigest);
     // Only the exact acknowledged prefix and assistant reply may continue a turn.
     const matches = [...this.conversations.values()].filter(s => s.identity === scope && s.history.length > 0 && digests.length > s.history.length && s.history.every((d, i) => d === digests[i]) && (!s.reply || digests[s.history.length] === s.reply));
