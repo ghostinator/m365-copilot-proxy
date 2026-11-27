@@ -79,7 +79,7 @@ it("fails closed on competing persisted anchors", () => {
   const first = store.reserve(input(), "account-a");
   const db = database();
   try {
-    db.prepare("INSERT INTO assignments SELECT 'competing-id', key_id, 'account-b', explicit_id, touched FROM assignments WHERE id = ?").run(first.id);
+    db.prepare("INSERT INTO assignments SELECT 'competing-id', key_id, 'account-b', explicit_id, initial_request, touched FROM assignments WHERE id = ?").run(first.id);
     db.prepare("INSERT INTO anchors SELECT 'competing-id', scope, request, acknowledged FROM anchors WHERE assignment_id = ?").run(first.id);
   } finally {
     db.close();
@@ -90,21 +90,27 @@ it("fails closed on competing persisted anchors", () => {
 
 it("scopes explicit IDs by key and requires an unused ID for fresh history", () => {
   const store = open();
-  store.reserve(input([opener], "private-id"), "account-a");
-  expect(store.reserve(input([opener], "private-id", false, "key-2"), "account-b")).toMatchObject({ accountId: "account-b" });
+  const first = store.reserve(input([opener], "private-id", true), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
+  expect(store.reserve(input([opener], "private-id", true, "key-2"), "account-b")).toMatchObject({ accountId: "account-b" });
   expect(store.lookup(input(next, "private-id", true)).kind).toBe("ambiguous");
   expect(store.lookup(input(next, undefined, true)).kind).toBe("ambiguous");
-  expect(store.reserve(input(next, "new-id", true), "account-b")).toMatchObject({ accountId: "account-b" });
   expect(store.lookup(input(next, "private-id"))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
+  const clone = store.reserve(input(next, "new-id", true), "account-b");
+  expect(clone.accountId).toBe("account-b");
+  const cloneReply = { ...reply, content: "reply to the cloned history" };
+  store.acknowledge(clone.id, clone.requestFingerprint, messageDigest(cloneReply));
+  expect(store.lookup(input([...next, cloneReply, followup], "new-id"))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-b" } });
+  expect(store.lookup(input(next, "private-id")).kind).toBe("ambiguous");
 });
 
-it("reuses the session tool schema semantics and includes tool choice in implicit scope", () => {
+it("keeps route affinity when tool definitions or tool choice change", () => {
   const store = open();
   const tools = ["x", "y"].map(name => ({ type: "function" as const, function: { name, description: "private description", parameters: { type: "object" } } }));
   const first = store.reserve(makeAffinityInput("key-1", { messages: [opener], tools }), "account-a");
   store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
   expect(store.lookup(makeAffinityInput("key-1", { messages: next, tools: [...tools].reverse() })).kind).toBe("pinned");
-  expect(store.lookup(makeAffinityInput("key-1", { messages: next, tools, tool_choice: "none" })).kind).toBe("unbound-continuation");
+  expect(store.lookup(makeAffinityInput("key-1", { messages: next, tools, tool_choice: "none" })).kind).toBe("pinned");
 });
 
 it("treats expired and evicted histories as unbound", () => {
@@ -122,7 +128,8 @@ it("treats expired and evicted histories as unbound", () => {
 
 it("keeps raw prompt, reply, explicit ID and HMAC key out of SQLite", () => {
   const store = open();
-  const first = store.reserve(input([opener], "private-id"), "account-a");
+  const first = store.reserve(input([opener], "private-id", true), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
   store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
   store.close();
   const bytes = readFileSync(join(dir, "account-affinity.sqlite"));
@@ -146,4 +153,75 @@ it("tracks a retried acknowledged request as pending and retains both valid repl
   expect(store.lookup(later)).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
   expect(store.lookup(input(next))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
   expect(store.lookup(input([opener, reply])).kind).toBe("pinned");
+});
+
+it("rejects a known explicit ID that conflicts with transcript ownership, even after tool scope changes", () => {
+  const store = open();
+  const first = store.reserve(input([opener], "id-a", true), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
+  store.reserve(input([{ ...opener, content: "another project" }], "id-b", true), "account-b");
+  expect(store.lookup(input(next, "id-b")).kind).toBe("ambiguous");
+  const changedScope = makeAffinityInput("key-1", {
+    messages: next, tool_choice: "none",
+    tools: [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }],
+  }, "id-b");
+  expect(store.lookup(changedScope).kind).toBe("ambiguous");
+  expect(() => store.reserve(changedScope, "account-b")).toThrow();
+  expect(store.reserve(input(next, "id-fresh", true), "account-b")).toMatchObject({ accountId: "account-b" });
+});
+
+it("preserves confirmed and pending ownership when a caller adds or removes an explicit ID", () => {
+  const store = open();
+  const first = store.reserve(input(), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
+  const introduced = store.reserve(input(next, "added-id"), "account-b");
+  expect(introduced).toMatchObject({ id: first.id, accountId: "account-a" });
+  expect(store.lookup(input([followup], "added-id"))).toMatchObject({ kind: "pinned", assignment: { id: first.id } });
+
+  const pendingOpener = [{ ...opener, content: "pending conversation" }];
+  const pending = store.reserve(input(pendingOpener, "pending-id", true), "account-b");
+  expect(store.reserve(input(pendingOpener), "account-a")).toEqual(pending);
+  expect(store.reserve(input([...pendingOpener, reply, followup]), "account-a")).toMatchObject({ id: pending.id, accountId: "account-b" });
+});
+
+it("requires fresh authorization for an unknown explicit ID and rejects a retained expired ID", () => {
+  let now = 0;
+  const store = open({ now: () => now });
+  expect(store.lookup(input([opener], "new-id")).kind).toBe("unbound-continuation");
+  expect(() => store.reserve(input([opener], "new-id"), "account-b")).toThrow();
+  const first = store.reserve(input([opener], "expired-id", true), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
+  now += 31 * 24 * 60 * 60 * 1000;
+  expect(store.lookup(input([followup], "expired-id")).kind).toBe("ambiguous");
+  expect(store.lookup(input([followup], "expired-id", true)).kind).toBe("ambiguous");
+  expect(() => store.reserve(input([followup], "expired-id"), "account-b", { allowUnboundContinuation: true })).toThrow();
+  expect(store.reserve(input([followup], "replacement", true), "account-b")).toMatchObject({ accountId: "account-b" });
+});
+
+it("does not replace an existing named binding when recognized history arrives under a new ID", () => {
+  const store = open();
+  const first = store.reserve(input([opener], "original-id", true), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
+  expect(store.reserve(input(next, "unknown-id"), "account-b")).toMatchObject({ id: first.id });
+  const delta = [{ ...followup, content: "delta only" }];
+  expect(store.lookup(input(delta, "original-id"))).toMatchObject({ kind: "pinned", assignment: { id: first.id } });
+  expect(store.lookup(input(delta, "unknown-id")).kind).toBe("unbound-continuation");
+});
+
+it("bounds stored anchors while protecting pending retries and rejecting unrecognized full history", () => {
+  const store = open({ maxAnchors: 1 });
+  const first = store.reserve(input([opener], "bounded-id", true), "account-a");
+  store.acknowledge(first.id, first.requestFingerprint, messageDigest(reply));
+  const second = store.reserve(input(next, "bounded-id"), "account-a");
+  expect(store.lookup(input(next))).toMatchObject({ kind: "pinned", assignment: second });
+  const oldBranch = [opener, reply, { ...followup, content: "old branch" }];
+  expect(store.lookup(input(oldBranch, "bounded-id")).kind).toBe("ambiguous");
+  expect(() => store.reserve(input([followup], "bounded-id"), "account-a")).toThrow();
+  expect(store.reserve(input(next), "account-b")).toEqual(second);
+  const db = database();
+  try {
+    expect(db.prepare("SELECT COUNT(*) AS count FROM anchors").get()?.count).toBe(1);
+  } finally {
+    db.close();
+  }
 });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { z } from "zod/v4";
 import type { ChatCompletionRequest } from "./schemas.js";
-import { messageDigest, toolScope } from "./session-pool.js";
+import { messageDigest } from "./session-pool.js";
 
 type Body = z.infer<typeof ChatCompletionRequest>;
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -12,7 +12,6 @@ const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 export interface AffinityInput {
   keyId: string;
   transcript: readonly string[];
-  toolFingerprint: string;
   explicitId?: string;
   fresh: boolean;
   hasPriorTurns: boolean;
@@ -25,7 +24,6 @@ export function makeAffinityInput(
   return {
     keyId,
     transcript: body.messages.map(messageDigest),
-    toolFingerprint: toolScope(body.tools, JSON.stringify(body.tool_choice ?? "auto")),
     explicitId: conversationId,
     fresh,
     hasPriorTurns: body.messages.some(m => m.role === "assistant" || m.role === "tool"),
@@ -79,11 +77,13 @@ export class AffinityStore {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
   private readonly maxAssignments: number;
+  private readonly maxAnchors: number;
   private closed = false;
 
-  constructor(directory: string, options: { now?: () => number; maxAssignments?: number } = {}) {
+  constructor(directory: string, options: { now?: () => number; maxAssignments?: number; maxAnchors?: number } = {}) {
     this.now = options.now ?? Date.now;
     this.maxAssignments = options.maxAssignments ?? 50_000;
+    this.maxAnchors = options.maxAnchors ?? 128;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const path = join(directory, "account-affinity.sqlite");
     this.key = privateKey(directory, path);
@@ -97,10 +97,24 @@ export class AffinityStore {
           key_id TEXT NOT NULL,
           account_id TEXT NOT NULL,
           explicit_id TEXT,
+          initial_request TEXT NOT NULL,
           touched INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS assignments_explicit ON assignments(key_id, explicit_id);
         CREATE INDEX IF NOT EXISTS assignments_touched ON assignments(touched);
+        CREATE INDEX IF NOT EXISTS assignments_initial ON assignments(key_id, initial_request);
+        CREATE TABLE IF NOT EXISTS retired_ids (
+          key_id TEXT NOT NULL,
+          explicit_id TEXT NOT NULL,
+          touched INTEGER NOT NULL,
+          PRIMARY KEY (key_id, explicit_id)
+        );
+        CREATE INDEX IF NOT EXISTS retired_ids_touched ON retired_ids(touched);
+        CREATE TRIGGER IF NOT EXISTS retire_explicit_id BEFORE DELETE ON assignments
+          WHEN OLD.explicit_id IS NOT NULL BEGIN
+            INSERT INTO retired_ids VALUES (OLD.key_id, OLD.explicit_id, OLD.touched)
+            ON CONFLICT (key_id, explicit_id) DO UPDATE SET touched = MAX(touched, excluded.touched);
+          END;
         CREATE TABLE IF NOT EXISTS anchors (
           assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
           scope TEXT NOT NULL,
@@ -142,18 +156,21 @@ export class AffinityStore {
       const assignment = match.kind === "pinned" ? match.assignment
         : { id: randomUUID(), accountId, requestFingerprint: fingerprints.request };
       if (match.kind === "pinned") {
-        this.db.prepare("UPDATE assignments SET touched = ? WHERE id = ?").run(now, assignment.id);
+        this.db.prepare("UPDATE assignments SET touched = ?, explicit_id = COALESCE(explicit_id, ?) WHERE id = ?")
+          .run(now, fingerprints.explicitId, assignment.id);
       } else {
-        this.db.prepare("INSERT INTO assignments (id, key_id, account_id, explicit_id, touched) VALUES (?, ?, ?, ?, ?)")
-          .run(assignment.id, input.keyId, accountId, fingerprints.explicitId, now);
-        this.db.prepare(`
+        this.db.prepare("INSERT INTO assignments (id, key_id, account_id, explicit_id, initial_request, touched) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(assignment.id, input.keyId, accountId, fingerprints.explicitId, fingerprints.request, now);
+        const evicted = this.db.prepare(`
           DELETE FROM assignments WHERE id IN (
             SELECT id FROM assignments ORDER BY touched DESC, rowid DESC LIMIT -1 OFFSET ?
           )
         `).run(this.maxAssignments);
+        if (evicted.changes) this.trimRetired();
       }
       this.db.prepare("INSERT OR IGNORE INTO anchors (assignment_id, scope, request) VALUES (?, ?, ?)")
         .run(assignment.id, fingerprints.scope, fingerprints.request);
+      this.trimAnchors(assignment.id);
       return assignment;
     });
   }
@@ -177,44 +194,57 @@ export class AffinityStore {
   private match(input: AffinityInput, fingerprints: ReturnType<AffinityStore["fingerprints"]>, now: number): AffinityMatch {
     const { explicitId, request, scope, prefixes } = fingerprints;
     const cutoff = now - IDLE_MS;
-    if (input.fresh && explicitId === null) return { kind: "ambiguous" };
-    const matches = explicitId !== null
-      ? this.db.prepare(`
-          SELECT id, account_id AS accountId FROM assignments
-          WHERE key_id = ? AND explicit_id = ? AND touched >= ? LIMIT 2
-        `).all(input.keyId, explicitId, cutoff)
-      : this.db.prepare(`
-          SELECT id, account_id AS accountId FROM assignments
-          WHERE touched >= ? AND id IN (
-            SELECT assignment_id FROM anchors WHERE scope = ? AND request = ?
-            UNION
-            SELECT assignment_id FROM anchors WHERE scope = ?
-              AND request IN (SELECT value FROM json_each(?)) AND acknowledged = ''
-            UNION
-            SELECT assignment_id FROM anchors WHERE scope = ?
-              AND acknowledged IN (SELECT value FROM json_each(?) UNION ALL SELECT ?)
-          ) LIMIT 2
-        `).all(cutoff, scope, request, scope, prefixes, scope, prefixes, request);
-    if (matches.length > 1 || (input.fresh && matches.length > 0)) return { kind: "ambiguous" };
-    const row = matches[0];
+    const explicit = explicitId === null ? [] : this.db.prepare(`
+      SELECT id, account_id AS accountId FROM assignments
+      WHERE key_id = ? AND explicit_id = ? AND touched >= ? LIMIT 2
+    `).all(input.keyId, explicitId, cutoff);
+    const retired = explicitId !== null && this.db.prepare(`
+      SELECT 1 FROM retired_ids WHERE key_id = ? AND explicit_id = ?
+    `).get(input.keyId, explicitId);
+    if (retired || explicit.length > 1) return { kind: "ambiguous" };
+    if (input.fresh) return explicitId !== null && !explicit.length ? { kind: "new" } : { kind: "ambiguous" };
+
+    // The longest recognized prefix lets a deliberately cloned conversation establish its own history.
+    // Transcript ownership is independent of the ID and tool scope the caller supplied.
+    const transcript = this.db.prepare(`
+      WITH prefixes AS MATERIALIZED (SELECT key AS depth, value AS digest FROM json_each(?)),
+      evidence AS (
+        SELECT id AS assignment_id, ? AS depth FROM assignments WHERE key_id = ? AND initial_request = ?
+        UNION
+        SELECT assignment_id, depth FROM prefixes JOIN anchors ON request = digest
+          WHERE scope = ? AND (acknowledged = '' OR request = ?)
+        UNION
+        SELECT assignment_id, depth FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ?
+      ),
+      active AS (
+        SELECT id, account_id AS accountId, depth FROM evidence
+        JOIN assignments ON id = assignment_id WHERE touched >= ?
+      )
+      SELECT DISTINCT id, accountId FROM active
+      WHERE depth = (SELECT MAX(depth) FROM active) LIMIT 2
+    `).all(prefixes, input.transcript.length, input.keyId, request, scope, request, scope, cutoff);
+    const byId = explicit[0], byHistory = transcript[0];
+    if (transcript.length > 1 || (byId && byHistory && byId.id !== byHistory.id)) return { kind: "ambiguous" };
+    if (byId && !byHistory && input.hasPriorTurns) return { kind: "ambiguous" };
+    const row = byHistory ?? byId;
     if (row) return { kind: "pinned", assignment: { id: String(row.id), accountId: String(row.accountId), requestFingerprint: request } };
-    if (input.hasPriorTurns && !input.fresh) return { kind: "unbound-continuation" };
-    return { kind: "new" };
+    return { kind: input.hasPriorTurns || explicitId !== null ? "unbound-continuation" : "new" };
   }
 
   private fingerprints(input: AffinityInput) {
     const explicitId = input.explicitId ? this.digest(["id", input.keyId, input.explicitId]) : null;
-    const scope = this.digest(["scope", input.keyId, explicitId, input.toolFingerprint]);
+    const scope = this.digest(["scope", input.keyId]);
     let request = scope;
     const prefixes: string[] = [];
     for (const message of input.transcript) {
       prefixes.push(request);
       request = this.extend(request, message);
     }
+    prefixes.push(request);
     return { explicitId, scope, request, prefixes: JSON.stringify(prefixes) };
   }
 
-  private digest(data: (string | null)[]) {
+  private digest(data: string[]) {
     return createHmac("sha256", this.key).update(JSON.stringify(data)).digest("hex");
   }
 
@@ -223,7 +253,28 @@ export class AffinityStore {
   }
 
   private expire(now: number): void {
-    this.db.prepare("DELETE FROM assignments WHERE touched < ?").run(now - IDLE_MS);
+    const expired = this.db.prepare("DELETE FROM assignments WHERE touched < ?").run(now - IDLE_MS);
+    this.db.prepare("DELETE FROM retired_ids WHERE touched < ?").run(now - 2 * IDLE_MS);
+    if (expired.changes) this.trimRetired();
+  }
+
+  private trimRetired(): void {
+    this.db.prepare(`
+      DELETE FROM retired_ids WHERE rowid IN (
+        SELECT rowid FROM retired_ids ORDER BY touched DESC, rowid DESC LIMIT -1 OFFSET ?
+      )
+    `).run(this.maxAssignments);
+  }
+
+  private trimAnchors(assignmentId: string): void {
+    // Prefer pending turns. If all slots represent dispatched turns, refuse the next admission.
+    const excess = this.db.prepare(`
+      SELECT rowid, acknowledged FROM anchors WHERE assignment_id = ?
+      ORDER BY (acknowledged = '') DESC, rowid DESC LIMIT -1 OFFSET ?
+    `).all(assignmentId, this.maxAnchors);
+    if (excess.some(anchor => anchor.acknowledged === "")) throw new AffinityConflict("ambiguous");
+    const remove = this.db.prepare("DELETE FROM anchors WHERE rowid = ?");
+    for (const anchor of excess) remove.run(anchor.rowid);
   }
 
   private transaction<T>(operation: () => T): T {
