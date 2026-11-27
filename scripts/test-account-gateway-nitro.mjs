@@ -192,6 +192,8 @@ try {
   assert.equal((await getRouting({ action: "account-enrollment-start", accountId: "second-fixture" },
     { Origin: base, "Content-Type": "application/json", "X-M365-Operator": hostGrant })).status, 401);
   if (process.argv.includes("--browser")) {
+    const password = "synthetic dashboard operator password";
+    assert.equal((await getRouting({ action: "admin-password", password })).status, 200);
     const requireRuntime = createRequire(join(proxyPackage, ".output", "server", "runtime.mjs"));
     const { chromium } = requireRuntime("playwright");
     const browser = await chromium.launch({ headless: true });
@@ -202,10 +204,16 @@ try {
       await page.goto(base + "/dashboard#settings");
       await page.locator("#key").fill("fixture-gateway-key");
       await page.locator("#key").press("Enter");
-      await page.locator("details").filter({ has: page.locator("#operator-unlock") }).first().locator("summary").click();
-      await page.locator("#operator-token").fill(hostGrant);
-      await page.locator("#operator-token").press("Enter");
+      await page.locator("#admin-password").fill(password);
+      await page.locator("#admin-password").press("Enter");
       await page.locator("#admin-settings:not([disabled])").waitFor({ timeout: 15000 });
+      const operatorCookie = (await page.context().cookies()).find(cookie => cookie.name === "m365_dashboard_operator");
+      assert.equal(operatorCookie?.httpOnly, true);
+      assert.equal(operatorCookie?.sameSite, "Strict");
+      await page.reload();
+      await page.locator("#admin-settings:not([disabled])").waitFor({ timeout: 15000 });
+      assert.equal(await page.locator("#admin-password").inputValue(), "");
+      assert.equal(await page.locator("#key").inputValue(), "");
       await page.getByRole("tab", { name: "Accounts" }).click();
       await page.getByRole("button", { name: "Check all accounts" }).click();
       await page.getByRole("region", { name: "Local account checks" }).waitFor();
@@ -235,6 +243,20 @@ try {
       await page.locator("#handoff-package").waitFor();
       assert.match(await page.locator("#handoff-header").inputValue(), /^X-Conversation-Id: handoff-/);
       assert.match(await page.locator("#handoff-text").inputValue(), /Synthetic recap reviewed in the dashboard/);
+      await page.getByRole("tab", { name: "Settings" }).click();
+      await Promise.all([
+        page.waitForResponse(response => response.request().postData()?.includes("admin-logout") && response.ok()),
+        page.locator("#operator-lock").click(),
+      ]);
+      const [sessionAfterLogout] = await Promise.all([
+        page.waitForResponse(response => response.request().postData()?.includes("admin-session") && response.ok()),
+        page.reload(),
+      ]);
+      assert.deepEqual(await sessionAfterLogout.json(), { expiresAt: null });
+      assert.equal(await page.locator("#admin-save").isDisabled(), true);
+      assert.equal((await page.context().cookies()).some(cookie => cookie.name === "m365_dashboard_operator"), false);
+      await page.locator("#forget").click();
+      assert.equal(await page.evaluate(() => localStorage.getItem("m365-proxy.dashboard.application-key")), null);
       assert.deepEqual(browserErrors, []);
     } finally {
       await browser.close();

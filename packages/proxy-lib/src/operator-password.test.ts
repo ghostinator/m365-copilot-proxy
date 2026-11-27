@@ -34,6 +34,30 @@ it("signs in remotely, persists hashed sessions across restart and expires/revok
   const next = await (await f.call({ action: "admin-login", password })).json(); f.at(100_000+12*60*60_000);
   expect(f.access.allows(f.req({}, next.token))).toBe(false);
 });
+it("remembers dashboard sign-in for 24 hours with an HttpOnly cookie and no token in the response", async () => {
+  const f = fixture(); await f.access.password.set(password);
+  const response = await f.call({ action: "admin-login", password, remember: true });
+  expect(response.status).toBe(200);
+  const cookie = response.headers.get("set-cookie");
+  expect(cookie).toMatch(/HttpOnly/);
+  expect(cookie).toMatch(/SameSite=Strict/);
+  expect(cookie).toMatch(/Max-Age=86400/);
+  expect(await response.json()).toEqual({ expiresAt: new Date(100_000 + 86_400_000).toISOString() });
+  const browser = (action: string, useMarker = true, origin = "http://localhost") => {
+    const req = f.req({ action }, useMarker ? "browser-session" : "", origin);
+    req.headers.set("cookie", cookie!.split(";")[0]);
+    return operatorAction(req, f.activity, f.access, f.keys);
+  };
+  f.at(100_000 + 86_399_999);
+  expect(await (await browser("admin-session")).json()).toEqual({ expiresAt: new Date(100_000 + 86_400_000).toISOString() });
+  expect((await browser("unlock")).status).toBe(200);
+  expect((await browser("unlock", false)).status).toBe(403);
+  expect((await browser("unlock", true, "http://foreign.invalid")).status).toBe(403);
+  const logout = await browser("admin-logout");
+  expect(logout.status).toBe(200);
+  expect(logout.headers.get("set-cookie")).toMatch(/Max-Age=0/);
+  expect((await browser("unlock")).status).toBe(403);
+});
 it("invalidates every session when password changes and preserves host recovery", async () => {
   const f = fixture(); await f.access.password.set(password);
   const first = await (await f.call({ action: "admin-login", password })).json(), second = await (await f.call({ action: "admin-login", password })).json();

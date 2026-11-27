@@ -13,7 +13,7 @@ import { alertSettings } from "./alert-store.js";
 import { notificationDestination } from "./notification-schema.js";
 import { historyDownloads } from "./history-export.js";
 import { z } from "zod/v4";
-import { operatorAccess, type OperatorAccess } from "./operator-access.js";
+import { DASHBOARD_OPERATOR, operatorAccess, operatorCookie, operatorCredential, type OperatorAccess } from "./operator-access.js";
 import { proxyApiKeys, type ApiKeyStore } from "./api-keys.js";
 import { serviceCommand } from "./service-control.js";
 import { replayRecording } from "./replay-recording.js";
@@ -50,7 +50,8 @@ const command = z.discriminatedUnion("action", [
   z.object({action:z.literal("update-stage"),version:z.string().regex(/^v?\d+\.\d+\.\d+$/)}).strict(),
   z.object({ action: z.literal("unlock") }).strict(),
   z.object({ action: z.literal("admin-status") }).strict(),
-  z.object({ action: z.literal("admin-login"), password: z.string().min(1).max(256) }).strict(),
+  z.object({ action: z.literal("admin-login"), password: z.string().min(1).max(256), remember: z.literal(true).optional() }).strict(),
+  z.object({ action: z.literal("admin-session") }).strict(),
   z.object({ action: z.literal("admin-password"), password: administratorPassword }).strict(),
   z.object({ action: z.literal("admin-logout") }).strict(),
   z.object({ action: z.literal("admin-revoke") }).strict(),
@@ -91,10 +92,18 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
   } catch { return Response.json({ error: { message: "Invalid operator command or request exceeds its size limit." } }, { status: 400, headers: { ...headers, Connection: "close" } }); }
   try {
     if (value.action === "admin-status") return Response.json({ configured: access.password.configured() }, { headers });
+    if (value.action === "admin-session") {
+      const expiry = req.headers.get("x-m365-operator") === DASHBOARD_OPERATOR
+        ? access.password.sessionExpiry(operatorCredential(req)) : undefined;
+      return Response.json({ expiresAt: expiry === undefined ? null : new Date(expiry).toISOString() }, { headers });
+    }
     if (value.action === "admin-login") {
-      const result = await access.password.login(value.password, source);
+      const result = await access.password.login(value.password, source, value.remember);
       if (result && "limited" in result) return Response.json({ error: { message: "Too many administrator sign-in attempts. Retry in one minute." } }, { status: 429, headers: { ...headers, "Retry-After": "60" } });
-      return result ? Response.json(result, { headers }) : Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
+      if (!result) return Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
+      return value.remember
+        ? Response.json({ expiresAt: result.expiresAt }, { headers: { ...headers, "Set-Cookie": operatorCookie(req, result.token) } })
+        : Response.json(result, { headers });
     }
     if (!access.allows(req)) return Response.json({ error: { message: "Management is locked. Sign in with the administrator password, or use a host grant for first-time setup/recovery." } }, { status: 403, headers });
     if (value.action === "account-checks" || value.action === "account-model-verify" ||
@@ -184,9 +193,12 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     }
     if(value.action==='profile-list')return Response.json(new ClientProfiles(dirname(keys.path)).snapshot(keys),{headers});
     if(value.action==='profile-set'||value.action==='profile-remove')return Response.json(new ClientProfiles(dirname(keys.path)).set(value.keyId,value.action==='profile-set'?value.model:null,keys),{headers});
-    if (value.action === "admin-password") { await access.password.set(value.password); return Response.json({ updated: true, sessionsRevoked: true }, { headers }); }
-    if (value.action === "admin-logout") { access.password.logout(req.headers.get("x-m365-operator") ?? ""); return Response.json({ locked: true }, { headers }); }
-    if (value.action === "admin-revoke") { access.password.revokeAll(); return Response.json({ sessionsRevoked: true }, { headers }); }
+    if (value.action === "admin-password") { await access.password.set(value.password); return Response.json({ updated: true, sessionsRevoked: true }, { headers: { ...headers, "Set-Cookie": operatorCookie(req) } }); }
+    if (value.action === "admin-logout") {
+      access.password.logout(operatorCredential(req));
+      return Response.json({ locked: true }, { headers: req.headers.get("x-m365-operator") === DASHBOARD_OPERATOR ? { ...headers, "Set-Cookie": operatorCookie(req) } : headers });
+    }
+    if (value.action === "admin-revoke") { access.password.revokeAll(); return Response.json({ sessionsRevoked: true }, { headers: { ...headers, "Set-Cookie": operatorCookie(req) } }); }
     if (value.action === "export-create") return Response.json(historyDownloads.create(activity.sources.exportCursor(value.query), value.format), { headers });
     if (value.action === "backup-list") return Response.json(activity.sources.backupStore().list(value.offset), { headers });
     if (value.action === "backup-download") return Response.json(await backupDownloads.create(activity.sources.backupStore(), value.id), { headers });

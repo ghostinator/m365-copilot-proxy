@@ -138,9 +138,11 @@ After one-time setup, sign in directly in Settings → Operator access. Set the
 administrator password using a valid host grant in First-time setup, enter matching
 12–256 character passwords, then sign in. Passwords are salted and hashed with
 scrypt in private operator-password.json; neither plaintext passwords nor raw
-session tokens are stored there. Sessions last up to 12 hours and survive proxy
-restart. The page holds its session only in memory: reload requires password
-sign-in, and Lock/sign out revokes that session. Nothing goes in localStorage.
+session tokens are stored there. Dashboard sign-in lasts 24 hours across page
+reloads and proxy restarts. An HttpOnly, same-site cookie holds the session
+token, and **Lock / sign out** revokes it. The saved API key is stored separately
+in this browser for this dashboard address for up to 24 hours. Use **Forget key**
+to clear it sooner. First-time setup grants still expire after 15 minutes.
 
 Change password or explicitly Revoke all sessions to invalidate every administrator
 session. Application API keys remain optional and never authorize management.
