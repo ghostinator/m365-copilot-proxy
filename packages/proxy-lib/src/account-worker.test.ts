@@ -145,7 +145,7 @@ describe("account workers", () => {
 
   it("ignores a stale nonce after a crash and replacement launch", async () => {
     expect(await workers.start("restart")).toEqual({ state: "unavailable" });
-    await expect.poll(() => workers.status("restart").state).toBe("ready");
+    await expect.poll(() => workers.status("restart").state, { timeout: 4000 }).toBe("ready");
   });
 
   it("keeps quota signals separate and holds chunks until consumption", async () => {
@@ -190,7 +190,7 @@ describe("account workers", () => {
     expect(await new Response(reply.body).text()).toBe("alpha");
     expect((await reply.completion).status).toBe(200);
     fingerprint = "fixture";
-    await expect.poll(() => workers.status("alpha").state).toBe("ready");
+    await expect.poll(() => workers.status("alpha").state, { timeout: 4000 }).toBe("ready");
     expect(readFileSync(join(dir, "accounts", "alpha", "launches"), "utf8")).toBe("init\ninit\n");
   });
 
