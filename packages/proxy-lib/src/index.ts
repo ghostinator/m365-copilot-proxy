@@ -180,3 +180,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
     catch (error) { finish?.(500); throw error; }
   }, close: () => { pool.close(); activity.sources.close(); } };
 }
+
+export { AccountWorkerClient, accountDataRoot, accountModelFingerprint, accountProcessEnv, readAccountBinding, runAccountWorker } from "./account-worker.js";
+export type { WorkerCompletion, WorkerReply, WorkerRequest } from "./account-worker.js";
+export type { WorkerAvailability } from "./account-routing-policy.js";

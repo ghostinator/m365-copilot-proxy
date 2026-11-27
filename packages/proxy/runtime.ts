@@ -10,3 +10,6 @@ export { proxyApiKeys } from "@m365-copilot/proxy-lib";
 export { operatorAccess, registerServiceController } from "@m365-copilot/proxy-lib";
 
 export { historyBackups } from "@m365-copilot/proxy-lib";
+
+export { authenticationAccountKey, BoundAccountError, enrollAuthenticationAccount } from "@m365-copilot/core";
+export { AccountWorkerClient, accountDataRoot, accountModelFingerprint, accountProcessEnv, readAccountBinding, runAccountWorker, SessionPool, handleChatCompletion } from "@m365-copilot/proxy-lib";

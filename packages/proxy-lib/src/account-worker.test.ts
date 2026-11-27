@@ -1,0 +1,118 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AccountWorkerClient } from "./account-worker.js";
+
+let dir: string;
+let workers: AccountWorkerClient;
+
+const request = { requestId: "test-request", assignmentId: "test-assignment", keyId: "legacy", body: { model: "gpt-5.5", messages: [{ role: "user" as const, content: "hello" }] } };
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "m365-worker-"));
+  for (const id of ["alpha", "beta", "wrong", "missing", "restart", "registry"]) {
+    const root = join(dir, "accounts", id);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const accountKey = createHash("sha256").update(id).digest("hex");
+    writeFileSync(join(root, "identity.json"), JSON.stringify({ version: 1, accountKey }));
+    if (id !== "missing") writeFileSync(join(root, "fixture-cache"), id === "wrong" ? "wrong identity" : accountKey);
+  }
+  const script = join(dir, "fixture.mjs");
+  writeFileSync(script, `
+    import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+    import { join, basename } from 'node:path';
+    const root = process.env.M365_DATA_DIR;
+    const id = basename(root);
+    process.on('message', frame => {
+      const { version, nonce, requestId, sequence } = frame;
+      const send = message => process.send({ version, nonce, requestId, ...message });
+      if (frame.type === 'init') {
+        if (id === 'restart' && !existsSync(join(root, 'restarted'))) {
+          writeFileSync(join(root, 'restarted'), 'yes');
+          process.exit(1);
+        }
+        if (id === 'restart') process.send({ version, nonce: 'stale', type: 'ready', accountKey: 'mismatched' });
+        if (id === 'missing') send({type:'sign-in-required', detail:'secret'});
+        else send({type:'ready', accountKey:readFileSync(join(root,'fixture-cache'),'utf8'), modelFingerprint:id === 'registry' ? 'stale-registry' : 'fixture'});
+      }
+      if (frame.type === 'run') {
+        appendFileSync(join(root,'requests'), 'run\\n');
+        send({type:'headers', status:200, headers:[['Content-Type','text/plain'], ['Set-Cookie','private']]});
+        send({type:'chunk', bytes:Buffer.from(id), sequence:0});
+      }
+      if (frame.type === 'ack') {
+        appendFileSync(join(root,'requests'), 'ack\\n');
+        send({type:'done', completion:{status:200, upstreamAttempts:1, upstreamFailures:0, model:'gpt-5.5', quota:{exhaustedUntil: id === 'beta' ? null : 123}}});
+      }
+      if (frame.type === 'cancel') {
+        appendFileSync(join(root,'requests'), 'cancel\\n');
+        send({type:'done', completion:{status:499, upstreamAttempts:1, upstreamFailures:0, model:'gpt-5.5'}});
+      }
+      if (frame.type === 'close') process.disconnect();
+    });
+  `);
+  workers = new AccountWorkerClient({ dataDir: dir, workerPath: script, modelFingerprint: () => "fixture" });
+});
+afterEach(async () => {
+  await workers?.close();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("account workers", () => {
+  it("rejects a mismatched launch and keeps sign-in failures isolated", async () => {
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    expect(await workers.start("wrong")).toEqual({ state: "sign-in-required" });
+    expect(await workers.start("missing")).toEqual({ state: "sign-in-required" });
+    await expect(workers.run("wrong", request)).rejects.toThrow("unavailable");
+    expect(() => readFileSync(join(dir, "accounts", "wrong", "requests"))).toThrow(/ENOENT/);
+    expect(workers.status("alpha")).toEqual({ state: "ready" });
+    expect(() => workers.status("../alpha")).not.toThrow();
+  });
+
+  it("rejects redirected account roots and mismatched model registries", async () => {
+    symlinkSync(join(dir, "accounts", "alpha"), join(dir, "accounts", "redirect"), process.platform === "win32" ? "junction" : "dir");
+    expect((await workers.start("redirect")).state).toBe("sign-in-required");
+    expect((await workers.start("registry")).state).toBe("unavailable");
+    await expect(workers.run("registry", request)).rejects.toThrow("unavailable");
+  });
+
+  it("stops using a worker after its identity binding changes", async () => {
+    await workers.start("alpha");
+    const binding = join(dir, "accounts", "alpha", "identity.json");
+    writeFileSync(binding, JSON.stringify({ version: 1, accountKey: "a".repeat(64) }));
+    expect(workers.status("alpha").state).toBe("sign-in-required");
+    await expect(workers.run("alpha", request)).rejects.toThrow("unavailable");
+  });
+
+  it("ignores a stale nonce after a crash and replacement launch", async () => {
+    expect(await workers.start("restart")).toEqual({ state: "unavailable" });
+    await expect.poll(() => workers.status("restart").state).toBe("ready");
+  });
+
+  it("keeps quota signals separate and holds chunks until consumption", async () => {
+    await workers.start("alpha");
+    await workers.start("beta");
+    for (const [id, reset] of [["alpha", 123], ["beta", null]] as const) {
+      const reply = await workers.run(id, request);
+      let complete = false;
+      void reply.completion.then(() => { complete = true; });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(complete).toBe(false);
+      expect(reply.headers.has("set-cookie")).toBe(false);
+      expect(await new Response(reply.body).text()).toBe(id);
+      expect((await reply.completion).quota?.exhaustedUntil).toBe(reset);
+    }
+  });
+
+  it("sends cancellation before releasing the request ID", async () => {
+    await workers.start("alpha");
+    const reply = await workers.run("alpha", request);
+    await reply.body.cancel();
+    expect((await reply.completion).status).toBe(499);
+    const replacement = await workers.run("alpha", request);
+    await replacement.body.cancel();
+    await replacement.completion;
+  });
+});

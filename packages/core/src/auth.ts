@@ -96,7 +96,7 @@ function getApp(): msal.PublicClientApplication {
 
 // --- PKCE helpers ---
 
-async function buildAuthUrlForScopes(app: msal.PublicClientApplication, scopes: string[]) {
+async function buildAuthUrlForScopes(app: msal.PublicClientApplication, scopes: string[], prompt?: "select_account") {
   const cryptoProvider = new msal.CryptoProvider();
   const { verifier, challenge } = await cryptoProvider.generatePkceCodes();
 
@@ -105,6 +105,7 @@ async function buildAuthUrlForScopes(app: msal.PublicClientApplication, scopes: 
     redirectUri: REDIRECT_URI,
     codeChallenge: challenge,
     codeChallengeMethod: "S256",
+    prompt,
   });
 
   return { authUrl, verifier };
@@ -437,7 +438,7 @@ function identityKey(tenant: unknown, object: unknown): string | null {
     : null;
 }
 
-class BoundAccountError extends Error {}
+export class BoundAccountError extends Error {}
 
 function boundSignInRequired(): never {
   authenticatedUntil = 0;
@@ -467,6 +468,10 @@ export async function getTokenSilent(): Promise<string | null> {
     return result.accessToken;
   } catch (error: any) {
     if (error instanceof BoundAccountError || error.name === "StatePersistenceError") throw error;
+    if (boundAccountKey !== undefined) {
+      if (error instanceof msal.InteractionRequiredAuthError) boundSignInRequired();
+      throw error;
+    }
     return null;
   }
 }
@@ -516,14 +521,14 @@ async function loginInteractiveForScopes(scopes: string[]): Promise<string> {
   return withBrowserProfile(BROWSER_PROFILE_DIR, () => loginInteractiveOwned(scopes));
 }
 
-async function loginInteractiveOwned(scopes: string[]): Promise<string> {
+async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedIdentity: string | null }): Promise<string> {
   if (!interactiveAllowed()) {
     throw new Error("Interactive login is disabled (M365_NO_INTERACTIVE=1)");
   }
   const { chromium } = await import("playwright");
   const app = getApp();
   const timeoutMs = interactiveTimeoutMs();
-  const { authUrl, verifier } = await buildAuthUrlForScopes(app, scopes);
+  const { authUrl, verifier } = await buildAuthUrlForScopes(app, scopes, enrollment ? "select_account" : undefined);
 
   const context = await chromium.launchPersistentContext(BROWSER_PROFILE_DIR, {
     headless: false, // the entire point: a human has to see and drive this
@@ -588,6 +593,13 @@ async function loginInteractiveOwned(scopes: string[]): Promise<string> {
       redirectUri: REDIRECT_URI,
       codeVerifier: verifier,
     });
+    if (enrollment) {
+      rememberAuthentication(result.accessToken);
+      const selected = identityKey(result.account?.tenantId, result.account?.localAccountId);
+      if (selected === null || selected !== accountKey || (enrollment.expectedIdentity !== null && selected !== enrollment.expectedIdentity)) {
+        throw new BoundAccountError("The selected Microsoft account does not match the enrolled identity");
+      }
+    }
     saveCache(app);
     log.info(`Interactive login succeeded as ${result.account?.username}`);
     return result.accessToken;
@@ -597,6 +609,11 @@ async function loginInteractiveOwned(scopes: string[]): Promise<string> {
   } finally {
     await context.close();
   }
+}
+
+export async function enrollAuthenticationAccount(expectedIdentity: string | null): Promise<string> {
+  await withBrowserProfile(BROWSER_PROFILE_DIR, () => loginInteractiveOwned(SCOPES, { expectedIdentity }));
+  return authenticationAccountKey()!;
 }
 
 export function loadSecrets(): {

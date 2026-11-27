@@ -70,7 +70,7 @@ export async function main(args) {
   let command = args[0] || "serve";
   if (/^\d+$/.test(command)) { process.env.NITRO_PORT = process.env.PORT = command; command = "serve"; }
   if (["--help", "-h", "help"].includes(command)) {
-    console.log("m365-proxy setup [--skip-browser]\nm365-proxy login\nm365-proxy doctor [--live]\nm365-proxy serve [port]\nm365-proxy stop\nm365-proxy operator authorize\nm365-proxy history backup|list|verify <id>|restore <id> [--apply --confirm <id>]\nm365-proxy service install|status|start|stop|disable|uninstall [Linux: render]\nm365-proxy diagnostics [output.json]\nm365-proxy update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover\nm365-proxy client setup pi|openclaw [--config path] [--base-url URL] [--api-key-env NAME] [--dry-run] [--replace]\nm365-proxy client info\nm365-proxy client profile list|set <key-id> <model>|remove <key-id>\nm365-proxy keys create <label>|list|revoke <id>|rename <id> <label>|mode optional|required\nDashboard: http://127.0.0.1:<port>/dashboard\n\nConfiguration: " + configPath);
+    console.log("m365-proxy setup [--skip-browser]\nm365-proxy login\nm365-proxy accounts enroll <id>\nm365-proxy doctor [--live]\nm365-proxy serve [port]\nm365-proxy stop\nm365-proxy operator authorize\nm365-proxy history backup|list|verify <id>|restore <id> [--apply --confirm <id>]\nm365-proxy service install|status|start|stop|disable|uninstall [Linux: render]\nm365-proxy diagnostics [output.json]\nm365-proxy update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover\nm365-proxy client setup pi|openclaw [--config path] [--base-url URL] [--api-key-env NAME] [--dry-run] [--replace]\nm365-proxy client info\nm365-proxy client profile list|set <key-id> <model>|remove <key-id>\nm365-proxy keys create <label>|list|revoke <id>|rename <id> <label>|mode optional|required\nDashboard: http://127.0.0.1:<port>/dashboard\n\nConfiguration: " + configPath);
     return;
   }
   if (command === "service") {
@@ -92,6 +92,20 @@ export async function main(args) {
       await new Promise(r => setTimeout(r, 500));
     }
     throw new Error("Proxy did not acknowledge shutdown; use service stop to verify and stop a supervised process");
+  }
+  if (command === "accounts") {
+    if (args[1] !== "enroll" || args.length !== 3) throw new Error("Use accounts enroll <id>");
+    if (existsSync(join(dataDir, "instance.json"))) throw new Error("Stop the proxy before enrolling a Microsoft account");
+    const runtime = await import(runtimeUrl.href);
+    protectDataDir();
+    const accountDir = runtime.accountDataRoot(dataDir, args[2], true);
+    run(process.execPath, [join(root, "bin/account-worker.mjs"), "--enroll"], {
+      env: runtime.accountProcessEnv(accountDir),
+      windowsHide: false,
+      timeout: 610_000,
+    });
+    console.log("Microsoft account enrollment saved.");
+    return;
   }
   if (!["serve", "setup", "login", "doctor", "diagnostics", "client", "keys", "operator", "history", "update"].includes(command)) throw new Error(`Unknown command: ${command}; use --help`);
   if (command === "serve" && args[1]) process.env.NITRO_PORT = process.env.PORT = args[1];

@@ -7,7 +7,7 @@ const scripted = { exp: 1, fail: false, oid: 'offline-user' };
 vi.spyOn(PublicClientApplication.prototype, 'getTokenCache').mockImplementation(() => ({
   deserialize() {}, serialize: () => '{}',
   getAllAccounts: async () => [{ username: 'offline', tenantId: 'offline-tenant', localAccountId: 'offline-user' }],
-}) as ReturnType<PublicClientApplication['getTokenCache']>);
+}) as unknown as ReturnType<PublicClientApplication['getTokenCache']>);
 vi.spyOn(PublicClientApplication.prototype, 'acquireTokenSilent').mockImplementation(async () => {
   if (scripted.fail) throw new Error('offline');
   const claims = { exp: scripted.exp, tid: 'offline-tenant', oid: scripted.oid };

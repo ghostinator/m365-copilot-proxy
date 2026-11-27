@@ -1,4 +1,5 @@
-import { SessionPool, type ConversationState } from "./session-pool.js";
+import type { WorkerTrace } from "./account-worker.js";
+import { SessionPool, messageDigest, type ConversationState } from "./session-pool.js";
 import { compileToolContracts, ToolContractError } from "./tool-validation.js";
 import { stripSchemaKeyword } from "./messages-adapter.js";
 import { recordUsageObservation } from "./usage-observations.js";
@@ -250,8 +251,9 @@ export function formatDeltaMessages(messages: ParsedMessage[], history: ParsedMe
 export async function handleChatCompletion(
   body: ChatBody,
   pool: SessionPool,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace } = {},
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace } = {},
 ): Promise<Response> {
+  const workerTrace = opts.workerTrace;
   // Clients (MCP bridges, Claude Code) put a JSON-Schema "$schema" URI on every tool; Ajv rejects 2020-12/2019-09/draft-04 and Copilot cannot compile it.
   if (body.tools?.length) body = { ...body, tools: body.tools.map(t => t.function.parameters && typeof t.function.parameters === "object" ? { ...t, function: { ...t.function, parameters: stripSchemaKeyword(t.function.parameters) } } : t) };
   let toolContracts: ReturnType<typeof compileToolContracts>;
@@ -259,6 +261,7 @@ export async function handleChatCompletion(
   catch (error) {
     if (!(error instanceof ToolContractError)) throw error;
     opts.activity?.result(400);
+    workerTrace?.released();
     return jsonResponse(400, { error: { type: "invalid_request_error", code: "invalid_tool_schema", message: error.message, details: error.issues } });
   }
   const cancellation = new AbortController();
@@ -266,8 +269,11 @@ export async function handleChatCompletion(
   opts.activity?.phase("queued");
   opts = { ...opts, signal: AbortSignal.any([...(opts.signal ? [opts.signal] : []), pool.shutdown.signal, cancellation.signal]) };
   let release: () => void;
-  try { release = await pool.acquire(opts.signal,opts.callerId); }
-  catch (error: any) { opts.activity?.diagnostic("proxy_busy", error.message, error.stack); opts.activity?.result(opts.signal?.aborted ? 499 : 503); return jsonResponse(opts.signal?.aborted ? 499 : 503, { error: { message: error.message, type: "proxy_busy" } }); }
+  try {
+    const releaseAdmission = await pool.acquire(opts.signal, opts.callerId);
+    release = () => { releaseAdmission(); workerTrace?.released(); };
+  }
+  catch (error: any) { workerTrace?.released(); opts.activity?.diagnostic("proxy_busy", error.message, error.stack); opts.activity?.result(opts.signal?.aborted ? 499 : 503); return jsonResponse(opts.signal?.aborted ? 499 : 503, { error: { message: error.message, type: "proxy_busy" } }); }
   opts.activity?.admitted();
   let streaming = false;
   let recording: ReturnType<NonNullable<RequestTrace["recordConversation"]>> | undefined;
@@ -292,12 +298,13 @@ async function handleLocked(
   pool: SessionPool,
   conv: ConversationState,
   toolContracts: ReturnType<typeof compileToolContracts>,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
 ): Promise<Response> {
   body = structuredClone(body);
   const { session } = conv;
   const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = body.model;
+  const workerTrace = opts.workerTrace;
 
   // Priority access (§15, §24 F55, §26, issue #18). Once a budget is used up
   // every turn on it is refused until the reset, so don't start one: serve the
@@ -311,6 +318,7 @@ async function handleLocked(
   const fallbackModel = knownExhaustion && requestedBudget ? priorityAccessFallbackModel(requestedBudget) : null;
   if (knownExhaustion && !fallbackModel) {
     log.info(`Priority access exhausted (${knownExhaustion.window}) until ${knownExhaustion.resetsAt.toISOString()} — 429 without contacting M365`);
+    workerTrace?.exhaustion(knownExhaustion.resetsAt.getTime());
     return priorityAccessResponse(knownExhaustion, requestedModel);
   }
   let model = fallbackModel ?? requestedModel;
@@ -456,9 +464,9 @@ async function handleLocked(
         // The agent overrides `tone` (forces GPT-5), so tool-less requests must
         // skip it to reach the model the tone selects (e.g. Claude). See
         // ModelSession.run / docs H8.6.
-        copilotStream = await session.run(text, model, signal, useToolAgent, inputImages, waitForBudget, () => opts.activity?.upstream(model), () => opts.activity?.upstreamFailed());
+        copilotStream = await session.run(text, model, signal, useToolAgent, inputImages, waitForBudget, () => { opts.activity?.upstream(model); workerTrace?.upstream(model); }, () => { opts.activity?.upstreamFailed(); workerTrace?.upstreamFailed(); });
       } catch (err: any) {
-        if (!(err instanceof TurnBudgetHold)) opts.activity?.upstreamFailed();
+        if (!(err instanceof TurnBudgetHold)) { opts.activity?.upstreamFailed(); workerTrace?.upstreamFailed(); }
         if (err instanceof TurnBudgetHold) return { error: turnBudgetHoldResponse(err) };
         opts.activity?.diagnostic("upstream_error", err.message, err.stack);
         return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
@@ -488,6 +496,7 @@ async function handleLocked(
         }
       } catch (err: any) {
         opts.activity?.upstreamFailed();
+        workerTrace?.upstreamFailed();
         opts.activity?.diagnostic("upstream_error", err.message, err.stack);
         return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
       }
@@ -512,7 +521,8 @@ async function handleLocked(
       lastScores = copilotStream.scores;
       lastTurnCount = copilotStream.turnCount;
       lastMetering = copilotStream.metering;
-      if ((copilotStream.result && copilotStream.result.value !== "Success") || !fullText) opts.activity?.upstreamFailed();
+      workerTrace?.metering(lastMetering);
+      if ((copilotStream.result && copilotStream.result.value !== "Success") || !fullText) { opts.activity?.upstreamFailed(); workerTrace?.upstreamFailed(); }
       recordUsageObservation(requestedModel, model, lastMetering);
 
       // M365 SAYS when it throttles: the final item's result is `Throttled` /
@@ -589,6 +599,7 @@ async function handleLocked(
         }
         noteRequestOutcome(false, convId); // an answer, not a throttle
         log.info(`Priority access exhausted (${exhausted.window}) — resets ${exhausted.resetsAt.toISOString()}`);
+        workerTrace?.exhaustion(exhausted.resetsAt.getTime());
         return { error: priorityAccessResponse(exhausted, model) };
       }
 
@@ -899,10 +910,18 @@ async function handleLocked(
   const promptChars = JSON.stringify(body.messages).replace(/data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "").length;
   const usage = (output = "") => buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, lastMetering, Math.ceil(promptChars / 4), Math.ceil(output.length / 4));
 
+  function acknowledge(p: Exclude<Produced, { kind: "error" }>) {
+    const reply = p.kind === "tools"
+      ? { role: "assistant" as const, content: null, tool_calls: p.toolCalls }
+      : { role: "assistant" as const, content: p.text };
+    pool.acknowledge(conv, body.messages, reply);
+    if (workerTrace) workerTrace.assistant(messageDigest(reply));
+  }
+
   if (!body.stream) {
     const p = await produce();
     if (p.kind === "error") return p.resp;
-    pool.acknowledge(conv, body.messages, p.kind === "tools" ? { role: "assistant", content: null, tool_calls: p.toolCalls } : { role: "assistant", content: p.text });
+    acknowledge(p);
     if (p.kind === "tools") {
       return jsonResponse(200, {
         id: completionId, object: "chat.completion", created, model,
@@ -969,8 +988,10 @@ async function handleLocked(
       let p: Produced;
       try { p = await produce(liveDelta); }
       catch (err: any) { opts.activity?.diagnostic("upstream_error", err?.message ?? "Stream error", err?.stack); p = { kind: "error", resp: jsonResponse(502, { error: { message: err?.message ?? "stream error", type: "upstream_error" } }) }; }
-      opts.activity?.result(opts.signal?.aborted ? 499 : p.kind === "error" ? p.resp.status : 200);
-      if (p.kind !== "error") pool.acknowledge(conv, body.messages, p.kind === "tools" ? { role: "assistant", content: null, tool_calls: p.toolCalls } : { role: "assistant", content: p.text });
+      const status = opts.signal?.aborted ? 499 : p.kind === "error" ? p.resp.status : 200;
+      opts.activity?.result(status);
+      workerTrace?.result(status);
+      if (p.kind !== "error") acknowledge(p);
       clearInterval(hb);
       try {
         if (p.kind === "error") {

@@ -7,6 +7,8 @@ export {
   loadSecrets,
   authenticationStatus,
   authenticationAccountKey,
+  BoundAccountError,
+  enrollAuthenticationAccount,
   refreshAuthenticationSilently,
   startAuthenticationMaintenance,
 } from "./auth.js";
