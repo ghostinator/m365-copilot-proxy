@@ -5,8 +5,8 @@ async function dashboard() {
   const elements = new Map<string, any>(), blobs: Blob[] = [];
   const node = () => ({ textContent: "", value: "", hidden: false, disabled: false, children: [] as any[], dataset: {}, style: {}, listeners: {} as Record<string, Function>, attributes: {} as Record<string,string>, setAttribute(name: string,value: string) {this.attributes[name]=value}, querySelectorAll: () => [], addEventListener(event: string, callback: Function) { this.listeners[event] = callback; }, replaceChildren(...children: any[]) { this.children = children; }, append(...children: any[]) { this.children.push(...children); }, click() {}, focus() {} });
   const el = (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
-  const pending: { resolve: (value: any) => void; url: string; headers?: HeadersInit }[] = [];
-  const context = createContext({ Option: class { constructor(public text: string, public value: string) {} }, document: { getElementById: el, createElement: node }, fetch: (url: string, init?: RequestInit) => new Promise(resolve => pending.push({ resolve, url, headers: init?.headers })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
+  const pending: { resolve: (value: any) => void; url: string; headers?: HeadersInit; body?: BodyInit | null }[] = [];
+  const context = createContext({ Option: class { constructor(public text: string, public value: string) {} }, document: { getElementById: el, createElement: node }, fetch: (url: string, init?: RequestInit) => new Promise(resolve => pending.push({ resolve, url, headers: init?.headers, body: init?.body })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
   runInContext(await dashboardResponse("/dashboard-script")!.text(), context);
   return { el, context, pending, blobs };
 }
@@ -289,6 +289,47 @@ it("shows all-account request data and the account picker without unlocking cont
   expect(el("message").textContent).toContain("All accounts");
   expect(el("chat-count").textContent).toBe("4 saved chat requests");
   expect(el("model-account-label").hidden).toBe(false);
-  expect(el("model-account").children.map(option => option.value)).toContain("original");
+  expect(el("model-account").children.map((option: { value: string }) => option.value)).toContain("original");
   expect(el("request-export").disabled).toBe(true);
+});
+
+
+it("lists enrolled accounts on Accounts without starting Microsoft sign-in", async () => {
+  const { el, context, pending } = await dashboard();
+  const html = await dashboardResponse("/dashboard")!.text();
+  expect(html).toContain('id="tab-accounts"');
+  pending[0].resolve({ok:true,json:async()=>({
+    scope:"viewer",ready:true,instance:{id:"fixture"},accounts:[{id:"original",label:"Original account",enabled:true,state:"ready"}],
+    models:[],live:[],
+    sources:{summary:{applicationRequests:0,chats:0,total:0,selfChecks:0,failed:0,cancelled:0,systems:0,responseBytes:0,averageDurationMs:null},
+      recent:[],history:{total:0,offset:0,limit:20},systems:[],labels:{},modelActivity:[],keyActivity:[]},
+  })});
+  await new Promise(resolve => setImmediate(resolve));
+  runInContext("selectTab('accounts')",context);
+  expect(el("accounts-list").children[0].textContent).toContain("Original account");
+  expect(el("enrollment-controls").disabled).toBe(true);
+  expect(pending.some(request => request.url === "/v1/proxy/operator")).toBe(false);
+});
+
+
+it("previews one selected application and applies only the signed quick routing proposal", async () => {
+  const { el, context, pending } = await dashboard();
+  const config = {
+    revision: "routing-fixture", keys: [{ id: "client", label: "App" }],
+    accounts: [{ id: "original", label: "Original", state: "ready" }, { id: "second", label: "Second", state: "disabled" }],
+    policy: { accounts: [{ id: "original" }] },
+  };
+  runInContext(`key='app-credential';operatorToken='grant';operatorExpiry=Date.now()+60000;
+    renderEnrollmentRouting(${JSON.stringify(config)});
+    el('quick-account').value='second';el('quick-key').value='client';quickRoute(false)`,context);
+  const request = pending[1];
+  expect(JSON.parse(String(request.body))).toEqual({action:"account-routing-quick-preview",revision:"routing-fixture",accountId:"second",keyId:"client"});
+  const proposal = {revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]},models:["gpt-6.1-sol"],fallbackOrder:{"gpt-6.1-sol":["original"]},losesLegacyFallback:true};
+  request.resolve({ok:true,json:async()=>proposal});
+  await new Promise(resolve=>setImmediate(resolve));
+  expect(el("quick-routing-status").textContent).toContain("Older chats");
+  expect(el("quick-routing-models").children[0].textContent).toBe("gpt-6.1-sol · Second → Original");
+  expect(el("quick-apply").disabled).toBe(false);
+  runInContext("quickRoute(true)",context);
+  expect(JSON.parse(String(pending[2].body))).toEqual({action:"account-routing-quick-apply",revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]}});
 });

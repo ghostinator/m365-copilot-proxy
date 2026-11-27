@@ -1,5 +1,5 @@
 export const accountRoutingHtml = '<section id="account-routing" hidden><h2>Account routing</h2>' +
-  '<p>Enrollment and Microsoft sign-in run on the proxy host. Changes apply to new turns after you preview and apply the policy.</p>' +
+  '<p>Advanced rules for accounts, application keys and models.</p>' +
   '<button id="routing-refresh" type="button">Load account routing</button>' +
   '<fieldset id="routing-editor" disabled><legend>Routing settings</legend>' +
   '<label>Account<select id="routing-account"></select></label><label>Local label<input id="routing-label" maxlength="100"></label>' +
@@ -11,7 +11,7 @@ export const accountRoutingHtml = '<section id="account-routing" hidden><h2>Acco
   '<label>Account routing<select id="routing-mode"><option value="deny">Deny</option><option value="ordered">Ordered accounts</option><option value="default">Use gateway default</option></select></label>' +
   '<label>Account order<select id="routing-order" size="4"></select></label>' +
   '<button type="button" id="routing-up">Move up</button><button type="button" id="routing-down">Move down</button><button type="button" id="routing-remove">Remove</button>' +
-  '<label>Add eligible account<select id="routing-add-choice"></select></label><button type="button" id="routing-add">Add to list</button></fieldset>' +
+  '<label>Eligible account<select id="routing-add-choice"></select></label><button type="button" id="routing-add">Add to priority list</button></fieldset>' +
   '<button type="button" id="routing-preview" disabled>Preview changes</button><button type="button" id="routing-apply" disabled>Apply preview</button>' +
   '<pre id="routing-diff" hidden></pre><p id="routing-status" role="status"></p></section>';
 
@@ -103,12 +103,13 @@ async function loadAccountRouting(){
     accountRoutingAccess(result.enabled);if(!result.enabled)return;
     dashboardGateway=true;el('legacy-application-profiles').hidden=true;el('profile-controls').disabled=true;
     routingState=result;routingDraft=structuredClone(result.policy);
+    renderEnrollmentRouting(result);
     el('key-allow-keyless').disabled=true;el('key-require').disabled=true;
     routingOptions('routing-account',result.accounts.map(account=>[account.id,account.label]));routingAccountEditor();
     routingRuleEditor();el('routing-editor').disabled=false;el('routing-preview').disabled=false;
     routingOptions('model-account',[['','All account activity'],['~legacy','Legacy / unassigned'],...result.accounts.map(account=>[account.id,account.label])]);
     el('model-account-label').hidden=false;
-    el('routing-status').textContent='Routing revision '+result.revision+(result.accounts.length?'':'. Enroll an account on the host to get started.');
+    el('routing-status').textContent='Routing revision '+result.revision+(result.accounts.length?'':'. Enroll an account to get started.');
   }catch(error){if(generation===operatorLoginGeneration)el('routing-status').textContent=error.message}
 }
 async function previewOrApplyRouting(apply=false){

@@ -49,7 +49,7 @@ function fixture() {
     }));
   }
   const fetch: typeof globalThis.fetch = (input, init) => app.fetch(new Request(input, init));
-  return { send, fetch, run, states, policy, routing, key, keys, workers, affinity };
+  return { send, fetch, run, states, policy, routing, key, keys, workers, affinity, gateway };
 }
 
 const chat = "/v1/chat/completions";
@@ -82,6 +82,18 @@ function streamReply(calls: { chunk: boolean; cancel: boolean }) {
 }
 
 describe("account gateway", () => {
+  it("starts the newly enabled account after policy apply without waiting for a chat", () => {
+    const { gateway, policy, routing, states, workers, run } = fixture();
+    policy.accounts[1].enabled = false;
+    routing.save(routing.read().revision, policy);
+    states.set("b", {state:"unavailable"});
+    const start = vi.spyOn(workers,"start");
+    policy.accounts[1].enabled = true;
+    gateway.applyRouting(routing.read().revision, policy);
+    expect(start).toHaveBeenCalledExactlyOnceWith("b");
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it.each(endpointCases)("adapts streams for %s", async (path, body, event) => {
     const { send, run } = fixture();
     run.mockResolvedValueOnce(streamReply({ chunk: true, cancel: false }));

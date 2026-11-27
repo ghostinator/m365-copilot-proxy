@@ -1,4 +1,4 @@
-export { getToken, authenticationStatus, statePaths, atomicWritePrivate, getAvailableModels, modelRouteSnapshot } from "@m365-copilot/core";
+export { getToken, authenticationStatus, statePaths, atomicWritePrivate, withLoginLock, getAvailableModels, modelRouteSnapshot } from "@m365-copilot/core";
 export { validateBind } from "@m365-copilot/proxy-lib";
 export { setupPiClient, setupOpenClawClient } from "@m365-copilot/proxy-lib";
 import { createRequire } from "node:module";

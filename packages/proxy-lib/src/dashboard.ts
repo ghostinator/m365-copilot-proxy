@@ -13,12 +13,14 @@ import { modelCheckState } from "./model-checks.js";
 
 /** Local observations only: no login, token refresh, chat or quota probe. */
 export function operatorStatus(pool: SessionPool, activity: HttpActivity = httpActivity, query: Partial<ActivityQuery> = {}, gateway?: AccountGateway, scope?: DashboardScope) {
+  const accounts = gateway?.routingSnapshot().policy.accounts.map(({ id, label, enabled }) => ({
+    id, label, enabled, state: enabled ? gateway.accountStatus(id).state : "disabled",
+  }));
   if (gateway && scope?.role !== "operator") {
     if (!scope) throw new Error("Dashboard credentials required.");
     const instance = { id: activity.instance.id };
     if (scope.role === "viewer") {
-      const accounts = gateway.routingSnapshot().policy.accounts.map(({ id, label }) => ({ id, label }));
-      const names = new Map(accounts.map(account => [account.id, account.label]));
+      const names = new Map(accounts!.map(account => [account.id, account.label]));
       const labelFor = (id?: string | null) => id ? names.get(id) ?? id : "Legacy / unassigned";
       const saved = activity.sources.snapshot(query);
       const { summary, history, from, recent, keyActivity, systems, labels, modelActivity, error } = saved;
@@ -42,7 +44,7 @@ export function operatorStatus(pool: SessionPool, activity: HttpActivity = httpA
   const live = activity.snapshot();
   const observed = gateway ? undefined : usageObservations.snapshot(authenticationAccountKey());
   return {
-    ...(gateway ? { scope: "operator", accountGateway: true } : {}),
+    ...(gateway ? { scope: "operator", accountGateway: true, accounts } : {}),
     apiKeys: gateway ? { ...(gateway.applicationKeys() ?? { keys: [], legacyConfigured: false }), required: true } : proxyApiKeys.status(),
     metrics: { enabled: metricsEnabled(), path: "/v1/proxy/metrics" },
     service: serviceState(),

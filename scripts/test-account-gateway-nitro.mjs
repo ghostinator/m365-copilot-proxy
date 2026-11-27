@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { createRequire } from "node:module";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ try {
   mkdirSync(account, { recursive: true, mode: 0o700 });
   mkdirSync(service);
   cpSync(join(proxyPackage, "bin"), join(service, "bin"), { recursive: true });
+  cpSync(join(proxyPackage, "windows"), join(service, "windows"), { recursive: true });
   cpSync(join(proxyPackage, "package.json"), join(service, "package.json"));
   symlinkSync(join(proxyPackage, ".output"), join(service, ".output"), "junction");
 
@@ -59,6 +61,24 @@ try {
         } finally { trace.released(); }
       },
     });
+  `);
+  writeFileSync(join(service, "bin", "account-enrollment.mjs"), `
+    import { join } from "node:path";
+    import { mkdirSync, writeFileSync } from "node:fs";
+    export function createDashboardEnrollment({ dataDir }) {
+      let state = { state: "idle" };
+      return {
+        async status() { return state; },
+        async start(id) {
+          if (id !== "second-fixture") throw Error("Unexpected offline enrollment name");
+          const folder = join(dataDir, "accounts", id);
+          mkdirSync(folder);
+          writeFileSync(join(folder, "identity.json"), JSON.stringify({ version: 1, accountKey: "2".repeat(64) }));
+          return state = { state: "complete", accountId: id };
+        }
+      };
+    }
+    export async function installDashboardEnrollment() { throw Error("This fixture never registers tasks"); }
   `);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^M365_|^NITRO_|^(?:HOST|PORT|NODE_OPTIONS)$/i.test(key)));
   child = spawn(process.execPath, [join(service, "bin", "m365-proxy.mjs"), "serve"], { env: { ...env, M365_DATA_DIR: data, M365_UPDATE_PENDING: "1" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -123,7 +143,7 @@ try {
   assert.equal((await fetch(base + "/v1/proxy/checks", { headers })).status, 403);
   const hostGrant = "m365_operator_" + "a".repeat(43);
   writeFileSync(join(data, "operator-access.json"), JSON.stringify({
-    hash: createHash("sha256").update(hostGrant).digest("hex"), expiresAt: Date.now() + 60000,
+    hash: createHash("sha256").update(hostGrant).digest("hex"), expiresAt: Date.now() + 180000,
   }));
   const operatorHeaders = { ...headers, Origin: base, "X-M365-Operator": hostGrant };
   const signedStatus = await (await fetch(base + "/v1/proxy/status", { headers: operatorHeaders })).json();
@@ -161,8 +181,67 @@ try {
   });
   assert.equal(reload.status, 409);
   assert.match((await reload.json()).error.message, /restart.*account gateway/i);
+  assert.equal((await getRouting({ action: "account-enrollment-start", accountId: "second-fixture" },
+    { Origin: base, "Content-Type": "application/json", "X-M365-Operator": hostGrant })).status, 401);
+  if (process.argv.includes("--browser")) {
+    const requireRuntime = createRequire(join(proxyPackage, ".output", "server", "runtime.mjs"));
+    const { chromium } = requireRuntime("playwright");
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const browserErrors = [];
+      page.on("pageerror", error => browserErrors.push(error.message));
+      await page.goto(base + "/dashboard#settings");
+      await page.locator("#key").fill("fixture-gateway-key");
+      await page.locator("#key").press("Enter");
+      await page.locator("details").filter({ has: page.locator("#operator-unlock") }).first().locator("summary").click();
+      await page.locator("#operator-token").fill(hostGrant);
+      await page.locator("#operator-token").press("Enter");
+      await page.locator("#admin-settings:not([disabled])").waitFor({ timeout: 15000 });
+      await page.getByRole("tab", { name: "Accounts" }).click();
+      await page.locator("#enrollment-controls:not([disabled])").waitFor({ timeout: 15000 });
+      await page.locator("#enrollment-id").fill("second-fixture");
+      await page.getByRole("button", { name: "Enroll account", exact: true }).click();
+      await page.getByText(/Enrollment complete/).waitFor({ timeout: 15000 });
+      await page.locator("#quick-key").selectOption("legacy");
+      await page.locator("#quick-preview").click();
+      await page.getByText(/will prefer second-fixture/).waitFor({ timeout: 15000 });
+      assert.match(await page.locator("#quick-routing-models").textContent(), /second-fixture → Fixture account/);
+      await page.locator("#quick-apply").click();
+      await page.getByText(/Routing enabled/).waitFor({ timeout: 15000 });
+      assert.deepEqual(browserErrors, []);
+    } finally {
+      await browser.close();
+    }
+  } else {
+    const started = await getRouting({ action: "account-enrollment-start", accountId: "second-fixture" });
+    assert.equal(started.status, 200);
+    assert.deepEqual(await started.json(), { state: "complete", accountId: "second-fixture" });
+    const current = await (await getRouting({ action: "account-routing-status" })).json();
+    assert.equal(current.accounts.find(row => row.id === "second-fixture").enabled, false);
+    const prepared = await getRouting({ action: "account-routing-quick-preview", revision: current.revision, accountId: "second-fixture", keyId: "legacy" });
+    assert.equal(prepared.status, 200);
+    const { revision: reviewed, previewDigest, policy, models, fallbackOrder } = await prepared.json();
+    assert.deepEqual(models, [model]);
+    assert.deepEqual(fallbackOrder[model], ["fixture"]);
+    assert.equal((await getRouting({ action: "account-routing-quick-apply", revision: reviewed, previewDigest, policy })).status, 200);
+  }
+  let newWorkerReady = false;
+  for (let attempt = 0; attempt < 100 && !newWorkerReady; attempt++) {
+    const current = await (await getRouting({ action: "account-routing-status" })).json();
+    newWorkerReady = current.accounts.find(row => row.id === "second-fixture")?.state === "ready";
+    if (!newWorkerReady) await delay(100);
+  }
+  assert.equal(newWorkerReady, true);
+  for (const [auth, prompt] of [[headers, "prefer the newly onboarded account"], [{...headers,...otherHeaders}, "unrelated account stays in place"]]) {
+    const next = await fetch(base + "/v1/chat/completions", { headers: auth, method: "POST",
+      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }] }) });
+    assert.equal(next.status, 200);
+    await next.json();
+  }
+  assert.equal(readFileSync(join(data, "accounts", "second-fixture", "dispatches"), "utf8"), "run\n");
   const dispatchLog = join(account, "dispatches");
-  assert.equal(readFileSync(dispatchLog, "utf8"), "run\n".repeat(3));
+  assert.equal(readFileSync(dispatchLog, "utf8"), "run\n".repeat(4));
   mkdirSync(join(data, "updates"), { recursive: true });
   writeFileSync(join(data, "updates", "activation.pending"), "{}");
   const blocked = await fetch(base + "/v1/chat/completions/", {
@@ -170,7 +249,7 @@ try {
   });
   assert.equal(blocked.status, 503);
   assert.equal(blocked.headers.get("Retry-After"), "5");
-  assert.equal(readFileSync(dispatchLog, "utf8"), "run\n".repeat(3));
+  assert.equal(readFileSync(dispatchLog, "utf8"), "run\n".repeat(4));
   assert.deepEqual(JSON.parse(readFileSync(join(account, "model-routes.json"), "utf8")), JSON.parse(readFileSync(join(data, "model-routes.json"), "utf8")));
   const { nonce } = JSON.parse(readFileSync(join(data, "instance.json"), "utf8"));
   const exit = new Promise(resolve => child.once("exit", resolve));

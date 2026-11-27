@@ -1,3 +1,4 @@
+import { createDashboardEnrollment, installDashboardEnrollment } from "./account-enrollment.mjs";
 import { migrateAccounts, migrationLock } from "./account-migration.mjs";
 import { Updates } from "./updates.mjs";
 import { linuxService } from "./linux-service.mjs";
@@ -78,7 +79,7 @@ export async function main(args) {
   let command = args[0] || "serve";
   if (/^\d+$/.test(command)) { process.env.NITRO_PORT = process.env.PORT = command; command = "serve"; }
   if (["--help", "-h", "help"].includes(command)) {
-    console.log("m365-proxy setup [--skip-browser]\nm365-proxy login\nm365-proxy accounts enroll <id>\nm365-proxy accounts migrate --preview|--apply|--rollback\nm365-proxy doctor [--live]\nm365-proxy serve [port]\nm365-proxy stop\nm365-proxy operator authorize\nm365-proxy history backup|list|verify <id>|restore <id> [--apply --confirm <id>]\nm365-proxy service install|status|start|stop|disable|uninstall [Linux: render]\nm365-proxy diagnostics [output.json]\nm365-proxy update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover\nm365-proxy client setup pi|openclaw [--config path] [--base-url URL] [--api-key-env NAME] [--dry-run] [--replace]\nm365-proxy client info\nm365-proxy client profile list|set <key-id> <model>|remove <key-id>\nm365-proxy keys create <label>|list|revoke <id>|rename <id> <label>|mode optional|required\nDashboard: http://127.0.0.1:<port>/dashboard\n\nConfiguration: " + configPath);
+    console.log("m365-proxy setup [--skip-browser]\nm365-proxy login\nm365-proxy accounts enroll <id>\nm365-proxy accounts install-enrollment\nm365-proxy accounts migrate --preview|--apply|--rollback\nm365-proxy doctor [--live]\nm365-proxy serve [port]\nm365-proxy stop\nm365-proxy operator authorize\nm365-proxy history backup|list|verify <id>|restore <id> [--apply --confirm <id>]\nm365-proxy service install|status|start|stop|disable|uninstall [Linux: render]\nm365-proxy diagnostics [output.json]\nm365-proxy update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover\nm365-proxy client setup pi|openclaw [--config path] [--base-url URL] [--api-key-env NAME] [--dry-run] [--replace]\nm365-proxy client info\nm365-proxy client profile list|set <key-id> <model>|remove <key-id>\nm365-proxy keys create <label>|list|revoke <id>|rename <id> <label>|mode optional|required\nDashboard: http://127.0.0.1:<port>/dashboard\n\nConfiguration: " + configPath);
     return;
   }
   if (command === "service") {
@@ -112,7 +113,14 @@ export async function main(args) {
       return;
     }
     if (existsSync(join(dataDir, migrationLock))) throw new Error("Account migration is in progress.");
-    if (args[1] !== "enroll" || args.length !== 3) throw new Error("Use accounts enroll <id>");
+    if (args[1] === "install-enrollment" && args.length === 2) {
+      if (!settings().accountGateway) throw new Error("Enable account gateway mode before installing dashboard enrollment.");
+      protectDataDir();
+      await installDashboardEnrollment({ root, dataDir, nodePath: process.execPath });
+      console.log("Dashboard enrollment helper installed for the current Windows user.");
+      return;
+    }
+    if (args[1] !== "enroll" || args.length !== 3) throw new Error("Use accounts enroll <id> or accounts install-enrollment.");
     if (existsSync(join(dataDir, "instance.json"))) throw new Error("Stop the proxy before enrolling a Microsoft account");
     const runtime = await import(runtimeUrl.href);
     protectDataDir();
@@ -286,6 +294,7 @@ export async function main(args) {
     routing.read();
     gateway = new runtime.AccountGateway({
       keys: runtime.proxyApiKeys, routing, affinity: new runtime.AffinityStore(dataDir),
+      enrollment: createDashboardEnrollment({ root, dataDir, nodePath: process.execPath }),
       workers: new runtime.AccountWorkerClient({
         dataDir, workerPath: join(root, "bin/account-worker.mjs"), modelCatalog: runtime.modelRouteSnapshot,
         accountBinding: id => routing.read().policy.accounts.find(account => account.id === id)?.identityRef,

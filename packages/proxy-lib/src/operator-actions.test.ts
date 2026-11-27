@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
+import type { AccountGateway } from "./account-gateway.js";
 import { OperatorAccess } from "./operator-access.js";
 import { ApiKeyStore } from "./api-keys.js";
 import { operatorAction } from "./operator-actions.js";
@@ -34,6 +35,32 @@ it("requires an expiring host grant and exact browser origin, independently of a
   expect(f.access.allows(f.request({}, { "x-m365-operator": second.token }))).toBe(false);
   vi.restoreAllMocks(); f.activity.sources.close();
 });
+it("starts enrollment only with a valid application key and a same-origin operator session", async () => {
+  const f = fixture();
+  const key = f.keys.create("Enrollment fixture");
+  const start = vi.fn(async (accountId: string) => ({ state: "queued", accountId }));
+  const gateway = {
+    authorize: (headers: Headers) => f.keys.authorize(headers).application ?? new Response(null, {status:401}),
+    enrollmentStatus: async () => ({ state: "idle" }),
+    startEnrollment: start,
+  } as unknown as AccountGateway;
+  const invoke = (body: unknown, headers?: Record<string,string>) => operatorAction(f.request(body, headers), f.activity, f.access, f.keys, undefined, gateway);
+  const body = { action: "account-enrollment-start", accountId: "second-account" };
+  const bearer = { authorization: "Bearer " + key.token };
+  try {
+    expect((await invoke(body)).status).toBe(401);
+    expect((await invoke(body, {...bearer, "x-m365-operator": ""})).status).toBe(403);
+    expect((await invoke(body, {...bearer, origin: "https://foreign.test"})).status).toBe(403);
+    expect((await invoke({...body, accountId: "../outside"}, bearer)).status).toBe(400);
+    expect((await invoke({...body, command: "injected"}, bearer)).status).toBe(400);
+    expect(await (await invoke({action:"account-enrollment-status"}, bearer)).json()).toEqual({state:"idle"});
+    const response = await invoke(body, bearer);
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({state:"queued",accountId:"second-account"});
+    expect(start).toHaveBeenCalledExactlyOnceWith("second-account");
+  } finally { f.activity.sources.close(); rmSync(f.dir,{recursive:true,force:true}); }
+});
+
 it("toggles required-key mode from the dashboard and refuses to require keys when none exist", async () => {
   vi.stubEnv("M365_API_KEY", "");
   const f = fixture(), action = (value: unknown) => operatorAction(f.request(value), f.activity, f.access, f.keys);

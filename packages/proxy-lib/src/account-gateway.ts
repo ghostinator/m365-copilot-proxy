@@ -11,7 +11,16 @@ import type { RequestTrace } from "./http-activity.js";
 import { SessionPool } from "./session-pool.js";
 import { drainingResponse } from "./service-control.js";
 
+type EnrollmentStatus = {
+  state: "unavailable" | "idle" | "queued" | "signing-in" | "complete" | "failed";
+  accountId?: string;
+  message?: string;
+};
 type GatewayOptions = {
+  enrollment?: {
+    status(): Promise<EnrollmentStatus>;
+    start(accountId: string): Promise<EnrollmentStatus>;
+  };
   keys: Pick<ApiKeyStore, "authorize"> & Partial<Pick<ApiKeyStore, "status">>;
   routing: Pick<AccountRoutingStore, "read"> & Partial<Pick<AccountRoutingStore, "path" | "preview" | "save">>;
   affinity: Pick<AffinityStore, "lookup" | "reserve" | "acknowledge" | "close">;
@@ -43,6 +52,14 @@ export class AccountGateway {
     this.observations = new UsageObservations(options.routing.path ? dirname(options.routing.path) : undefined);
   }
 
+  enrollmentStatus(): Promise<EnrollmentStatus> {
+    return this.options.enrollment?.status() ?? Promise.resolve({ state: "unavailable" });
+  }
+
+  startEnrollment(accountId: string): Promise<EnrollmentStatus> {
+    return this.options.enrollment?.start(accountId) ?? Promise.resolve({ state: "unavailable" });
+  }
+
   routingSnapshot() { return this.options.routing.read(); }
   applicationKeys() { return this.options.keys.status?.(); }
   accountStatus(id: string) {
@@ -69,7 +86,10 @@ export class AccountGateway {
   }
   applyRouting(revision: string, policy: RoutingPolicy) {
     if (!this.options.routing.save) throw new Error("Routing changes are unavailable.");
-    return this.options.routing.save(revision, policy);
+    const applied = this.options.routing.save(revision, policy);
+    // Policy is already committed. Readiness can retry a worker that fails to start.
+    try { this.warmWorkers(applied.policy); } catch { /* leave asynchronous startup to readiness */ }
+    return applied;
   }
 
   authorize(headers: Headers): ApplicationKey | Response {

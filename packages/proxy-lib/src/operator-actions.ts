@@ -22,6 +22,8 @@ import type { HttpActivity } from "./http-activity.js";
 const historyLog = createLogger("operator-history");
 const command = z.discriminatedUnion("action", [
   ...accountRoutingCommands,
+  z.strictObject({ action: z.literal("account-enrollment-status") }),
+  z.strictObject({ action: z.literal("account-enrollment-start"), accountId: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).refine(id => !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) }),
   z.object({ action: z.enum(["conversation-recording-status", "conversation-recording-stop", "conversation-recording-export", "conversation-recording-replay"]) }).strict(),
   z.object({ action: z.literal("conversation-recording-arm"), model: z.string().max(96).refine(model => getAvailableModels().includes(model)).optional() }).strict(),
   z.object({ action: z.literal("model-routes-preview") }).strict(),
@@ -69,7 +71,7 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     const maxBytes = gateway && access.allows(req) ? 256 * 1024 : 4096;
     const bytes = await boundedBytes(new Response(req.body, { headers: req.headers.has("content-length") ? { "content-length": req.headers.get("content-length")! } : undefined }), maxBytes, requestSignal(req.signal, 10_000));
     value = command.parse(JSON.parse(bytes.toString("utf8")));
-    if (bytes.length > 4096 && value.action !== "account-routing-preview" && value.action !== "account-routing-apply") throw new Error();
+    if (bytes.length > 4096 && value.action !== "account-routing-preview" && value.action !== "account-routing-apply" && value.action !== "account-routing-quick-apply") throw new Error();
   } catch { return Response.json({ error: { message: "Invalid operator command or request exceeds its size limit." } }, { status: 400, headers: { ...headers, Connection: "close" } }); }
   try {
     if (value.action === "admin-status") return Response.json({ configured: access.password.configured() }, { headers });
@@ -79,7 +81,25 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
       return result ? Response.json(result, { headers }) : Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
     }
     if (!access.allows(req)) return Response.json({ error: { message: "Management is locked. Sign in with the administrator password, or use a host grant for first-time setup/recovery." } }, { status: 403, headers });
-    if (value.action === "account-routing-status" || value.action === "account-routing-preview" || value.action === "account-routing-apply") {
+    if (value.action === "account-enrollment-start" || value.action === "account-enrollment-status") {
+      if (!gateway) return Response.json({ state: "unavailable" }, { headers });
+      const application = gateway.authorize(req.headers);
+      if (application instanceof Response) return application;
+      try {
+        if (value.action === "account-enrollment-status") return Response.json(await gateway.enrollmentStatus(), { headers });
+        const result = await gateway.startEnrollment(value.accountId);
+        return Response.json(result, { status: result.state === "queued" ? 202 : 200, headers });
+      } catch {
+        return Response.json({ state: "failed", message: "Enrollment could not be started or checked. Inspect the Windows enrollment helper on the proxy host." }, { headers });
+      }
+    }
+    if (value.action === "account-routing-quick-preview" || value.action === "account-routing-quick-apply") {
+      if (!gateway) return Response.json({ error: { message: "Account routing is unavailable." } }, { status: 409, headers });
+      const application = gateway.authorize(req.headers);
+      if (application instanceof Response) return application;
+    }
+    if (value.action === "account-routing-status" || value.action === "account-routing-preview" || value.action === "account-routing-apply" ||
+        value.action === "account-routing-quick-preview" || value.action === "account-routing-quick-apply") {
       try { return Response.json(dashboardRoutingCommand(gateway, value), { headers }); }
       catch (error) {
         const message = error instanceof Error && error.message.includes("revision")

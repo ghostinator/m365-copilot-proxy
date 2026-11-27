@@ -78,11 +78,24 @@ it before scheduling the cutover.
    With only the original worker configured, this verifies its silent sign-in.
    Audit an existing application's model listing and authorized request before
    reopening traffic. Remove the pause file only after those checks pass.
-5. Enroll a second Microsoft account in a separate maintenance window, with
-   the service stopped, using `m365-proxy accounts enroll <id>`. Restart,
-   unlock the dashboard and configure an explicit test key and model route
-   under **Settings → Account routing**. Verify that account's readiness and
-   usage before assigning more applications.
+5. To enroll from the dashboard, install the enrollment helper once as the
+   Windows user who will finish Microsoft sign-in on this VM. Run
+   `m365-proxy accounts install-enrollment` from the active install with
+   `M365_DATA_DIR` set to the service data directory. Leave that Windows
+   user signed in for enrollment. The task runs with their normal privileges.
+   The Windows service continues serving existing requests. Rerun helper setup
+   if you move the active installation to a new directory.
+6. Connect an API key, unlock Operator access, and open **Accounts**. Enter an
+   unused lower-case account ID and click **Enroll account**. Complete MFA
+   in the Microsoft window on the VM. After the dashboard shows completion,
+   select an application key and preview **Enable and route traffic**. Applying
+   the preview makes the account preferred when ready for the models the selected
+   key already has routes for. Established gateway conversations stay assigned.
+   Older unassigned conversations on a migrated key may need a fresh start if its
+   scope is expanded.
+
+The host command `m365-proxy accounts enroll <id>` remains available during a
+maintenance window with the service stopped.
 
 The account ID remains bound to the enrolled Microsoft identity. If you need to
 add a different Microsoft account, enroll it under a new ID. Disable the old
