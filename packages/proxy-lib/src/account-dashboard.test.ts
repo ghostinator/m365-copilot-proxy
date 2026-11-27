@@ -284,7 +284,7 @@ it("clears account labels, preview and selected quota view on lock and ignores l
     });
     return elements.get(id);
   };
-  const context = createContext({ document: { getElementById: el }, fetch: () => new Promise(() => {}),
+  const context = createContext({ document: { getElementById: el, createElement: () => ({ textContent: "" }) }, fetch: () => new Promise(() => {}),
     AbortController, AbortSignal, URLSearchParams, clearTimeout, setTimeout, setInterval: () => 0 });
   runInContext(await dashboardResponse("/dashboard-script")!.text(), context);
   el("routing-label").value = "Private Alpha";

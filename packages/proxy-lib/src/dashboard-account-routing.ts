@@ -2,6 +2,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getAvailableModels } from "@m365-copilot/core";
 import { z } from "zod/v4";
 import type { AccountGateway } from "./account-gateway.js";
+import { onboardingRouting } from "./account-routing-onboarding.js";
+import type { RoutingPolicy } from "./account-routing-policy.js";
 import { accountIdSchema, type ActivityQuery } from "./activity-schema.js";
 import type { HttpActivity } from "./http-activity.js";
 import { operatorAccess } from "./operator-access.js";
@@ -64,6 +66,8 @@ export function accountDashboardSources(activity: HttpActivity, query: Partial<A
 
 const previewKey = randomBytes(32);
 const revision = z.union([z.literal("missing"), z.uuid()]);
+const keyId = z.union([z.uuid(), z.literal("legacy")]);
+const previewDigest = z.string().regex(/^[0-9a-f]{64}$/);
 const candidate = z.strictObject({
   version: z.literal(1),
   accounts: z.array(z.strictObject({ id: accountIdSchema, label: z.string(), enabled: z.boolean() })),
@@ -74,13 +78,27 @@ const candidate = z.strictObject({
 export const accountRoutingCommands = [
   z.strictObject({ action: z.literal("account-routing-status") }),
   z.strictObject({ action: z.literal("account-routing-preview"), revision, policy: candidate }),
-  z.strictObject({ action: z.literal("account-routing-apply"), revision, previewDigest: z.string().regex(/^[0-9a-f]{64}$/), policy: candidate }),
+  z.strictObject({ action: z.literal("account-routing-apply"), revision, previewDigest, policy: candidate }),
+  z.strictObject({ action: z.literal("account-routing-quick-preview"), revision, accountId: accountIdSchema, keyId }),
+  z.strictObject({ action: z.literal("account-routing-quick-apply"), revision, previewDigest, policy: candidate }),
 ] as const;
 type RoutingCommand = z.infer<(typeof accountRoutingCommands)[number]>;
 type PublicPolicy = z.infer<typeof candidate>;
 function publicPolicy(policy: ReturnType<AccountGateway["routingSnapshot"]>["policy"]): PublicPolicy {
   return { version: policy.version, accounts: policy.accounts.map(({ id, label, enabled }) => ({ id, label, enabled })),
     defaultAccountOrder: policy.defaultAccountOrder, keys: policy.keys, models: policy.models };
+}
+
+function digestPolicy(revision: string, policy: RoutingPolicy, quick: boolean) {
+  const reviewed = quick ? [revision, policy, "quick"] : [revision, policy];
+  return createHmac("sha256", previewKey).update(JSON.stringify(reviewed)).digest("hex");
+}
+
+function requireActiveKey(gateway: AccountGateway, keyId: string) {
+  const keys = gateway.applicationKeys();
+  if (!(keyId === "legacy" ? keys?.legacyConfigured : keys?.keys.some(key => key.id === keyId && !key.revokedAt))) {
+    throw new Error("Select an active application key.");
+  }
 }
 
 export function dashboardRoutingCommand(gateway: AccountGateway | undefined, command: RoutingCommand) {
@@ -103,6 +121,17 @@ export function dashboardRoutingCommand(gateway: AccountGateway | undefined, com
     };
   }
 
+  if (command.action === "account-routing-quick-preview") {
+    requireActiveKey(gateway, command.keyId);
+    const identityRef = gateway.enrolledAccountBinding(command.accountId);
+    if (!identityRef) throw new Error("Select an enrolled account.");
+    const { policy: proposal, ...summary } = onboardingRouting(snapshot.policy, command.keyId, {
+      id: command.accountId, label: command.accountId, enabled: true, identityRef,
+    });
+    const policy = gateway.previewRouting(command.revision, proposal);
+    return { ...summary, revision: command.revision, previewDigest: digestPolicy(command.revision, policy, true), policy: publicPolicy(policy) };
+  }
+
   const changed = command.policy.accounts.map(account => {
     const previous = existing.get(account.id);
     const enrolledBinding = gateway.enrolledAccountBinding(account.id);
@@ -113,9 +142,16 @@ export function dashboardRoutingCommand(gateway: AccountGateway | undefined, com
     return { ...account, identityRef };
   });
   const policy = gateway.previewRouting(command.revision, { ...command.policy, accounts: changed });
-  const digest = createHmac("sha256", previewKey).update(JSON.stringify([command.revision, policy])).digest("hex");
+  const digest = digestPolicy(command.revision, policy, command.action === "account-routing-quick-apply");
   if (command.action === "account-routing-preview") return { revision: command.revision, previewDigest: digest, policy: publicPolicy(policy) };
   if (!timingSafeEqual(Buffer.from(command.previewDigest, "hex"), Buffer.from(digest, "hex"))) throw new Error("The account policy differs from the preview. Preview it again.");
+  if (command.action === "account-routing-quick-apply") {
+    // Only the selected key can reference the new account in a signed quick preview.
+    const account = policy.accounts.find(account => !existing.has(account.id));
+    const key = account && policy.keys.find(key => Array.isArray(key.accounts) && key.accounts[0] === account.id);
+    if (!key) throw new Error("The quick routing preview is invalid.");
+    requireActiveKey(gateway, key.keyId);
+  }
   const applied = gateway.applyRouting(command.revision, policy);
   return { revision: applied.revision, policy: publicPolicy(applied.policy) };
 }
