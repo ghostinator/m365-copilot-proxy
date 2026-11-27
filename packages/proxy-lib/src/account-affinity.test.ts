@@ -44,13 +44,14 @@ it("reserves before dispatch and preserves ownership across connections and rest
   expect(open().lookup(input())).toEqual({ kind: "pinned", assignment: original });
 });
 
-it("keeps exact pending retries and extended history on the dispatched account after abort", () => {
+it("pins exact retries and refuses unacknowledged assistant history after abort", () => {
   const store = open();
   const original = store.reserve(input(), "account-a");
   store.close();
   const reopened = open();
   expect(reopened.reserve(input(), "account-b")).toEqual(original);
-  expect(reopened.reserve(input(next), "account-b")).toMatchObject({ id: original.id, accountId: "account-a" });
+  expect(reopened.lookup(input(next)).kind).toBe("unbound-continuation");
+  expect(() => reopened.reserve(input(next), "account-b")).toThrow();
 });
 
 it("requires the acknowledged assistant reply for a full-history continuation", () => {
@@ -71,7 +72,8 @@ it("keeps pending branch anchors after a different branch acknowledges", () => {
   store.reserve(input(branch), "account-a");
   const other = store.reserve(input(next), "account-a");
   store.acknowledge(other.id, other.requestFingerprint, messageDigest(reply));
-  expect(store.lookup(input([...branch, reply, followup]))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
+  expect(store.lookup(input([...branch, reply, followup])).kind).toBe("unbound-continuation");
+  expect(store.reserve(input(branch), "account-b")).toMatchObject({ id: first.id, accountId: "account-a" });
 });
 
 it("fails closed on competing persisted anchors", () => {
@@ -84,8 +86,8 @@ it("fails closed on competing persisted anchors", () => {
   } finally {
     db.close();
   }
-  expect(store.lookup(input(next)).kind).toBe("ambiguous");
-  expect(() => store.reserve(input(next), "account-b")).toThrow();
+  expect(store.lookup(input()).kind).toBe("ambiguous");
+  expect(() => store.reserve(input(), "account-b")).toThrow();
 });
 
 it("scopes explicit IDs by key and requires an unused ID for fresh history", () => {
@@ -145,7 +147,7 @@ it("tracks a retried acknowledged request as pending and retains both valid repl
   const retry = store.reserve(input(), "account-b");
   const secondReply = { ...reply, content: "different completion to an exact retry" };
   const later = input([opener, secondReply, followup]);
-  expect(store.lookup(later)).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
+  expect(store.lookup(later).kind).toBe("unbound-continuation");
   store.acknowledge(retry.id, retry.requestFingerprint, messageDigest(secondReply));
   expect(store.lookup(later)).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
   expect(store.lookup(input(next))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
@@ -178,7 +180,7 @@ it("preserves confirmed and pending ownership when a caller adds or removes an e
   const pendingOpener = [{ ...opener, content: "pending conversation" }];
   const pending = store.reserve(input(pendingOpener, "pending-id", true), "account-b");
   expect(store.reserve(input(pendingOpener), "account-a")).toEqual(pending);
-  expect(store.reserve(input([...pendingOpener, reply, followup]), "account-a")).toMatchObject({ id: pending.id, accountId: "account-b" });
+  expect(store.lookup(input([...pendingOpener, reply, followup])).kind).toBe("unbound-continuation");
 });
 
 it("requires fresh authorization for an unknown explicit ID and rejects a retained expired ID", () => {
@@ -230,6 +232,7 @@ it("rejects fresh requests containing assistant or tool history even with an unu
 
   const existing = store.reserve(input(), "account-a");
   expect(store.lookup(input([opener, followup], "new-id", true)).kind).toBe("ambiguous");
+  expect(store.lookup(input([opener, followup])).kind).toBe("ambiguous");
   expect(store.lookup(input())).toMatchObject({ kind: "pinned", assignment: existing });
 });
 
@@ -277,4 +280,18 @@ it("keeps unnamed retries ambiguous when the other same-text branch loses its re
   store.reserve(input([opener, otherReply, followup], "id-b"), "account-b");
   expect(store.lookup(input(next)).kind).toBe("ambiguous");
   expect(store.lookup(input([opener, otherReply, { ...followup, content: "other branch" }], "id-b")).kind).toBe("ambiguous");
+});
+
+it("does not rebind evicted assistant history to a fresh account with the same pending opener", () => {
+  const store = open({ maxAssignments: 1 });
+  const original = store.reserve(input(), "account-a");
+  store.acknowledge(original.id, original.requestFingerprint, messageDigest(reply));
+  store.reserve(input([{ ...opener, content: "unrelated opener" }]), "account-c");
+  const other = store.reserve(input([opener], "fresh-b", true), "account-b");
+  expect(store.lookup(input(next)).kind).toBe("unbound-continuation");
+  expect(() => store.reserve(input(next), "account-b")).toThrow();
+  expect(store.lookup(input(next, "fresh-b")).kind).toBe("ambiguous");
+  expect(store.reserve(input([opener], "fresh-b"), "account-a")).toEqual(other);
+  store.acknowledge(other.id, other.requestFingerprint, messageDigest(reply));
+  expect(store.lookup(input(next)).kind).toBe("ambiguous");
 });

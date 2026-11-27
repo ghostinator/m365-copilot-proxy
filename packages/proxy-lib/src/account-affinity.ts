@@ -15,18 +15,25 @@ export interface AffinityInput {
   explicitId?: string;
   fresh: boolean;
   hasPriorTurns: boolean;
+  lastAssistantDepth: number;
 }
 
 export function makeAffinityInput(
   keyId: string, body: Pick<Body, "messages" | "tools" | "tool_choice">,
   conversationId?: string, fresh = false,
 ): AffinityInput {
+  let lastAssistantDepth = 0;
+  const transcript = body.messages.map((message, index) => {
+    if (message.role === "assistant") lastAssistantDepth = index + 1;
+    return messageDigest(message);
+  });
   return {
     keyId,
-    transcript: body.messages.map(messageDigest),
+    transcript,
     explicitId: conversationId,
     fresh,
     hasPriorTurns: body.messages.some(m => m.role === "assistant" || m.role === "tool"),
+    lastAssistantDepth,
   };
 }
 
@@ -116,6 +123,18 @@ export class AffinityStore {
             INSERT INTO retired_ids VALUES (OLD.key_id, OLD.explicit_id, OLD.touched)
             ON CONFLICT (key_id, explicit_id) DO UPDATE SET touched = MAX(touched, excluded.touched);
           END;
+        CREATE TABLE IF NOT EXISTS retired_openers (
+          key_id TEXT NOT NULL,
+          initial_request TEXT NOT NULL,
+          account_id TEXT NOT NULL,
+          touched INTEGER NOT NULL,
+          PRIMARY KEY (key_id, initial_request, account_id)
+        );
+        CREATE INDEX IF NOT EXISTS retired_openers_touched ON retired_openers(touched);
+        CREATE TRIGGER IF NOT EXISTS retire_initial_request BEFORE DELETE ON assignments BEGIN
+          INSERT INTO retired_openers VALUES (OLD.key_id, OLD.initial_request, OLD.account_id, OLD.touched)
+          ON CONFLICT (key_id, initial_request, account_id) DO UPDATE SET touched = MAX(touched, excluded.touched);
+        END;
         CREATE TABLE IF NOT EXISTS anchors (
           assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
           scope TEXT NOT NULL,
@@ -165,9 +184,11 @@ export class AffinityStore {
           VALUES (?, ?, ?, ?, ?, ?, EXISTS (
             SELECT 1 FROM assignments WHERE key_id = ? AND initial_request = ?
               AND (account_id <> ? OR shared_initial = 1)
+            UNION ALL
+            SELECT 1 FROM retired_openers WHERE key_id = ? AND initial_request = ? AND account_id <> ?
           ))
         `).run(assignment.id, input.keyId, accountId, fingerprints.explicitId, fingerprints.request, now,
-          input.keyId, fingerprints.request, accountId);
+          input.keyId, fingerprints.request, accountId, input.keyId, fingerprints.request, accountId);
         this.db.prepare(`
           UPDATE assignments SET shared_initial = 1
           WHERE key_id = ? AND initial_request = ? AND account_id <> ?
@@ -215,21 +236,22 @@ export class AffinityStore {
     if (retired || explicit.length > 1) return { kind: "ambiguous" };
     if (input.fresh && (explicitId === null || explicit.length || input.hasPriorTurns)) return { kind: "ambiguous" };
 
-    // Transcript ownership is independent of the ID and tool scope the caller supplied.
+    // Use pending prefixes only to reject fresh starts that extend a dispatched request.
+    // An ordinary continuation must prove ownership through the latest assistant reply.
     const transcript = this.db.prepare(`
-      WITH prefixes AS MATERIALIZED (SELECT value AS digest FROM json_each(?)),
+      WITH prefixes AS MATERIALIZED (SELECT key AS depth, value AS digest FROM json_each(?)),
       evidence AS (
         SELECT id AS assignment_id FROM assignments WHERE key_id = ? AND initial_request = ?
         UNION
         SELECT assignment_id FROM prefixes JOIN anchors ON request = digest
-          WHERE scope = ? AND (acknowledged = '' OR request = ?)
+          WHERE scope = ? AND (request = ? OR (? = 1 AND acknowledged = ''))
         UNION
-        SELECT assignment_id FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ?
+        SELECT assignment_id FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ? AND depth >= ?
       )
       SELECT id, account_id AS accountId, initial_request AS initialRequest, shared_initial AS sharedInitial
       FROM evidence JOIN assignments ON id = assignment_id WHERE touched >= ?
       ORDER BY (initial_request <> ?) DESC LIMIT 2
-    `).all(prefixes, input.keyId, request, scope, request, scope, cutoff, request);
+    `).all(prefixes, input.keyId, request, scope, request, Number(input.fresh), scope, input.lastAssistantDepth, cutoff, request);
     if (input.fresh) return transcript.some(row => row.initialRequest !== request)
       ? { kind: "ambiguous" } : { kind: "new" };
     const byId = explicit[0], byHistory = transcript[0];
@@ -242,7 +264,18 @@ export class AffinityStore {
     }
     if (byId && !byHistory && input.hasPriorTurns) return { kind: "ambiguous" };
     const row = byId ?? byHistory;
+    if (!input.hasPriorTurns && this.db.prepare(`
+      SELECT 1 FROM json_each(?) JOIN anchors ON request = value
+      JOIN assignments ON assignments.id = assignment_id
+      WHERE scope = ? AND acknowledged = '' AND request <> ? AND touched >= ?
+        AND (? IS NULL OR assignments.id <> ?) LIMIT 1
+    `).get(prefixes, scope, request, cutoff, row?.id ?? null, row?.id ?? null)) {
+      return { kind: "ambiguous" };
+    }
     if (row) return { kind: "pinned", assignment: { id: String(row.id), accountId: String(row.accountId), requestFingerprint: request } };
+    if (!input.hasPriorTurns && this.db.prepare(`
+      SELECT 1 FROM retired_openers WHERE key_id = ? AND initial_request = ?
+    `).get(input.keyId, request)) return { kind: "ambiguous" };
     return { kind: input.hasPriorTurns || explicitId !== null ? "unbound-continuation" : "new" };
   }
 
@@ -270,6 +303,7 @@ export class AffinityStore {
   private expire(now: number): void {
     const expired = this.db.prepare("DELETE FROM assignments WHERE touched < ?").run(now - IDLE_MS);
     this.db.prepare("DELETE FROM retired_ids WHERE touched < ?").run(now - 2 * IDLE_MS);
+    this.db.prepare("DELETE FROM retired_openers WHERE touched < ?").run(now - 2 * IDLE_MS);
     if (expired.changes) this.trimRetired();
   }
 
@@ -277,6 +311,11 @@ export class AffinityStore {
     this.db.prepare(`
       DELETE FROM retired_ids WHERE rowid IN (
         SELECT rowid FROM retired_ids ORDER BY touched DESC, rowid DESC LIMIT -1 OFFSET ?
+      )
+    `).run(this.maxAssignments);
+    this.db.prepare(`
+      DELETE FROM retired_openers WHERE rowid IN (
+        SELECT rowid FROM retired_openers ORDER BY touched DESC, rowid DESC LIMIT -1 OFFSET ?
       )
     `).run(this.maxAssignments);
   }
