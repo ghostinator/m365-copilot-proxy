@@ -1,10 +1,66 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { AccountGateway } from "./account-gateway.js";
+import type { DashboardScope } from "./dashboard-account-routing.js";
+import { permittedAccounts } from "./account-routing-policy.js";
 import { authenticationStatus, getAvailableModels } from "@m365-copilot/core";
 import { httpActivity } from "./http-activity.js";
 
 const execute = promisify(execFile);
+
+export function accountChecks(gateway: AccountGateway) {
+  const { policy } = gateway.routingSnapshot();
+  const enrolled = new Set(gateway.enrolledAccountIds());
+  const configured = new Map(policy.accounts.map(account => [account.id, account]));
+  const keys = gateway.applicationKeys();
+  const activeKeys = new Set(keys?.keys.filter(key => !key.revokedAt).map(key => key.id));
+  if (keys?.legacyConfigured) activeKeys.add("legacy");
+
+  const routesByAccount = new Map<string, Set<string>>();
+  const registeredModels = new Set(getAvailableModels());
+  for (const { modelId } of policy.models) {
+    if (!registeredModels.has(modelId)) continue;
+    for (const keyId of activeKeys) {
+      for (const id of permittedAccounts(policy, keyId, modelId)) {
+        let routes = routesByAccount.get(id);
+        if (!routes) routesByAccount.set(id, routes = new Set());
+        routes.add(modelId);
+      }
+    }
+  }
+
+  const timestamp = new Date().toISOString();
+  const accounts = [...new Set([...enrolled, ...configured.keys()])].map(id => {
+    const account = configured.get(id);
+    const isEnrolled = enrolled.has(id);
+    const enabled = account?.enabled ?? false;
+    const bindingMatches = isEnrolled && account?.identityRef === gateway.enrolledAccountBinding(id);
+    const routeCount = enabled && bindingMatches ? routesByAccount.get(id)?.size ?? 0 : 0;
+    const worker = gateway.accountStatus(id);
+    const { starting, registry } = gateway.accountWorkerLocalStatus(id);
+    const workerAuth = worker.state === "ready" || worker.state === "sign-in-required" ? worker.state : "unknown";
+    let state: string = worker.state;
+    if (!isEnrolled) state = "sign-in-required";
+    else if (!enabled) state = "disabled";
+    else if (!bindingMatches) state = "sign-in-required";
+    else if (starting) state = "starting";
+    else if (worker.state === "ready" && routeCount === 0) state = "ready-unrouted";
+    return { id, label: account?.label ?? id, enrolled: isEnrolled, enabled, state, workerAuth, registry, routeCount, timestamp };
+  });
+
+  return { accounts, ready: gateway.aggregateReady(), timestamp,
+    modelChecks: gateway.latestModelChecks(), recentAssignments: gateway.recentAccountAssignments() };
+}
+
+export function accountChecksView(gateway: AccountGateway | undefined, scope: DashboardScope | undefined): Response {
+  const headers = { "Cache-Control": "no-store" };
+  if (!gateway || (scope?.role !== "operator" && scope?.role !== "viewer")) {
+    return Response.json({ error: { message: "The all-account dashboard view is required." } }, { status: 403, headers });
+  }
+  const { modelChecks, ...local } = accountChecks(gateway);
+  return Response.json(scope.role === "operator" ? { ...local, modelChecks } : local, { headers });
+}
+
 export interface Listener { host: string; port: number; pid: number | null; thisInstance: boolean }
 export function parseWindowsListeners(text: string, ownPid = process.pid): Listener[] {
   const value = JSON.parse(text || "[]");

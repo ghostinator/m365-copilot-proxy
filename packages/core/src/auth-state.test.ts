@@ -1,16 +1,17 @@
-import { mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PublicClientApplication } from '@azure/msal-node';
-const scripted = { exp: 1, fail: false, oid: 'offline-user' };
+const scripted = { exp: 1, fail: false, oid: 'offline-user', tenant: 'offline-tenant' };
 vi.spyOn(PublicClientApplication.prototype, 'getTokenCache').mockImplementation(() => ({
   deserialize() {}, serialize: () => '{}',
-  getAllAccounts: async () => [{ username: 'offline', tenantId: 'offline-tenant', localAccountId: 'offline-user' }],
+  getAllAccounts: async () => [{ username: 'offline', tenantId: scripted.tenant, localAccountId: 'offline-user' }],
 }) as unknown as ReturnType<PublicClientApplication['getTokenCache']>);
 vi.spyOn(PublicClientApplication.prototype, 'acquireTokenSilent').mockImplementation(async () => {
   if (scripted.fail) throw new Error('offline');
-  const claims = { exp: scripted.exp, tid: 'offline-tenant', oid: scripted.oid };
+  const claims = { exp: scripted.exp, tid: scripted.tenant, oid: scripted.oid };
   return { accessToken: 'x.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.x' } as Awaited<ReturnType<PublicClientApplication['acquireTokenSilent']>>;
 });
 
@@ -77,4 +78,34 @@ it('keeps bound chat readiness when a secondary scope fails silently', async () 
   expect(auth.authenticationStatus()).toEqual(ready);
   await expect(auth.getTokenForScope(['offline-secondary-scope'])).rejects.toBeInstanceOf(auth.BoundAccountError);
   expect(auth.authenticationStatus().status).toBe('auth_required');
+});
+
+it('derives tenant evidence from a bound token and clears it after an identity mismatch', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'm365-bound-tenant-'));
+  vi.stubEnv('M365_DATA_DIR', dir);
+  vi.stubEnv('M365_CACHE_FILE', '');
+  vi.stubEnv('M365_SECRETS_FILE', '');
+  const tenant = 'A3F02741-8B20-49DE-A0D6-A38F81903FFC';
+  const binding = createHash('sha256').update(JSON.stringify([tenant, 'offline-user'])).digest('hex');
+  vi.stubEnv('M365_BOUND_ACCOUNT_KEY', binding);
+  vi.resetModules();
+  const auth = await import('./auth.js');
+  scripted.tenant = tenant;
+  scripted.exp = Math.floor(Date.now() / 1000) + 3600;
+  try {
+    expect(auth.authenticationTenantEvidence()).toBeNull();
+    await auth.getToken();
+    expect(auth.authenticationTenantEvidence()).toEqual({
+      fingerprint: createHash('sha256').update(tenant.toLowerCase()).digest('hex'),
+      expiresAt: scripted.exp * 1000,
+    });
+    expect(Object.keys(auth.authenticationStatus()).sort()).toEqual(['expiresAt', 'status']);
+    scripted.oid = 'different-user';
+    await expect(auth.getToken()).rejects.toBeInstanceOf(auth.BoundAccountError);
+    expect(auth.authenticationTenantEvidence()).toBeNull();
+  } finally {
+    scripted.tenant = 'offline-tenant';
+    scripted.oid = 'offline-user';
+    rmSync(dir, { recursive: true });
+  }
 });

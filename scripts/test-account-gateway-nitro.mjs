@@ -50,6 +50,7 @@ try {
     runtime.runAccountWorker({
       authenticate: async () => { if (process.env.M365_API_KEY) throw Error("Gateway key leaked into worker"); },
       accountKey: () => process.env.M365_BOUND_ACCOUNT_KEY,
+      tenantEvidence: () => ({ fingerprint: "a".repeat(64), expiresAt: Date.now() + 600_000 }),
       authRequired: () => false,
       modelFingerprint: runtime.accountModelFingerprint,
       close() { writeFileSync(join(process.env.M365_DATA_DIR, "worker-closed"), "closed"); },
@@ -136,6 +137,12 @@ try {
   assert.equal(sharedRead.body.sources.recent.filter(row => row.accountLabel === "Local").length, 3);
   assert.equal(sharedRead.body.sources.recent.some(row => row.apiKeyId === other.id), true);
   assert.equal((await fromTrustedSocket("/v1/proxy/model-info?account=fixture")).body.usage.models[0].requests, 3);
+  const localChecks = await fromTrustedSocket("/v1/proxy/status?view=account-checks");
+  assert.equal(localChecks.status, 200);
+  assert.equal(localChecks.body.accounts[0].routeCount, 1);
+  assert.equal(localChecks.body.accounts[0].registry, "match");
+  assert.equal("modelChecks" in localChecks.body, false);
+  assert.equal((await fetch(base + "/v1/proxy/status?view=account-checks", { headers })).status, 403);
   assert.equal((await fromTrustedSocket("/v1/proxy/operator", { method: "POST" })).status, 401);
   assert.equal((await fetch(base + "/v1/proxy/status", { headers: { "X-Forwarded-For": "127.0.0.2" } })).status, 401);
   const scoped = await (await fetch(base + "/v1/proxy/status", { headers })).json();
@@ -200,6 +207,9 @@ try {
       await page.locator("#operator-token").press("Enter");
       await page.locator("#admin-settings:not([disabled])").waitFor({ timeout: 15000 });
       await page.getByRole("tab", { name: "Accounts" }).click();
+      await page.getByRole("button", { name: "Check all accounts" }).click();
+      await page.getByRole("region", { name: "Local account checks" }).waitFor();
+      assert.match(await page.locator("#account-checks-results").textContent(), /Fixture account/);
       await page.locator("#enrollment-controls:not([disabled])").waitFor({ timeout: 15000 });
       await page.locator("#enrollment-id").fill("second-fixture");
       await page.getByRole("button", { name: "Enroll account", exact: true }).click();
@@ -210,6 +220,21 @@ try {
       assert.match(await page.locator("#quick-routing-models").textContent(), /second-fixture → Fixture account/);
       await page.locator("#quick-apply").click();
       await page.getByText(/Routing enabled/).waitFor({ timeout: 15000 });
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const local = await (await getRouting({ action: "account-checks" })).json();
+        if (local.accounts.some(account => account.id === "second-fixture" && account.state === "ready")) break;
+        await delay(100);
+      }
+      await page.locator("#handoff-app").selectOption("legacy");
+      await page.locator("#handoff-model").selectOption(model);
+      await page.locator("#handoff-source").selectOption("fixture");
+      await page.locator("#handoff-destination").selectOption("second-fixture");
+      await page.locator("#handoff-context").fill("Synthetic recap reviewed in the dashboard.");
+      await page.getByRole("button", { name: "Preview handoff", exact: true }).click();
+      await page.getByRole("button", { name: "Prepare continuation", exact: true }).click();
+      await page.locator("#handoff-package").waitFor();
+      assert.match(await page.locator("#handoff-header").inputValue(), /^X-Conversation-Id: handoff-/);
+      assert.match(await page.locator("#handoff-text").inputValue(), /Synthetic recap reviewed in the dashboard/);
       assert.deepEqual(browserErrors, []);
     } finally {
       await browser.close();
@@ -243,6 +268,31 @@ try {
   assert.equal(readFileSync(join(data, "accounts", "second-fixture", "dispatches"), "utf8"), "run\n");
   const dispatchLog = join(account, "dispatches");
   assert.equal(readFileSync(dispatchLog, "utf8"), "run\n".repeat(4));
+  const verify = { action: "account-model-verify", keyId: "legacy", model, accountId: "second-fixture", confirm: true };
+  assert.equal((await getRouting({ ...verify, confirm: false })).status, 400);
+  assert.equal((await getRouting(verify, { ...headers, Origin: base })).status, 403);
+  const verified = await (await getRouting(verify)).json();
+  assert.equal(verified.results?.[0]?.status, "verified");
+  assert.equal(verified.results[0].accountId, "second-fixture");
+  const probeId = (await (await fetch(base + "/v1/proxy/status?requestKind=checks", { headers: operatorHeaders })).json()).sources.recent
+    .find(row => row.endpoint === "/v1/proxy/model-check" && row.accountLabel === "second-fixture" && row.upstreamAttempts === 1);
+  assert.ok(probeId, "the simulated upstream attempt is saved against the selected account");
+  const handoff = { keyId: "legacy", model, source: "fixture", destination: "second-fixture", context: "Approved synthetic recap" };
+  assert.equal((await getRouting({ ...handoff, action: "account-handoff-preview" }, { ...operatorHeaders, ...otherHeaders })).status, 409);
+  const proof = await (await getRouting({ ...handoff, action: "account-handoff-preview" })).json();
+  assert.ok(proof.token);
+  const finalize = { ...handoff, action: "account-handoff-finish", token: proof.token, confirm: true };
+  assert.equal((await getRouting({ ...finalize, context: "edited after preview" })).status, 409);
+  const prepared = await (await getRouting(finalize)).json();
+  assert.match(prepared.headers?.["X-Conversation-Id"], /^handoff-/);
+  assert.equal((await getRouting(finalize)).status, 409);
+  const continued = await fetch(base + "/v1/chat/completions", {
+    headers: { ...headers, ...prepared.headers }, method: "POST",
+    body: JSON.stringify({ model, messages: [{ role: "user", content: prepared.text }] }),
+  });
+  assert.equal(continued.status, 200);
+  await continued.json();
+  assert.equal(readFileSync(join(data, "accounts", "second-fixture", "dispatches"), "utf8"), "run\n".repeat(3));
   mkdirSync(join(data, "updates"), { recursive: true });
   writeFileSync(join(data, "updates", "activation.pending"), "{}");
   const blocked = await fetch(base + "/v1/chat/completions/", {

@@ -333,3 +333,65 @@ it("previews one selected application and applies only the signed quick routing 
   runInContext("quickRoute(true)",context);
   expect(JSON.parse(String(pending[2].body))).toEqual({action:"account-routing-quick-apply",revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]}});
 });
+
+it("shows timestamped worker observations alongside aggregate readiness", async () => {
+  const { el, context, pending } = await dashboard();
+  runInContext("key='app-credential';operatorToken='grant';operatorExpiry=Date.now()+60000;renderEnrollmentRouting({keys:[],models:[],accounts:[],policy:{accounts:[]}})", context);
+  const completion = el("check-all-accounts").listeners.click();
+  expect(JSON.parse(String(pending[1].body))).toEqual({ action: "account-checks" });
+  const timestamp = "2026-11-27T18:00:00.000Z";
+  pending[1].resolve({ ok: true, json: async () => ({
+    ready: true, timestamp, accounts: [
+      { id: "primary", label: "Primary", state: "ready-unrouted", enrolled: true, enabled: true, workerAuth: "ready", registry: "match", routeCount: 0, timestamp },
+      { id: "secondary", label: "Secondary", state: "sign-in-required", enrolled: true, enabled: true, workerAuth: "sign-in-required", registry: "unknown", routeCount: 2, timestamp },
+    ], recentAssignments: [{ accountId: "secondary", timestamp }],
+  }) });
+  await completion;
+  expect(el("account-checks-status").textContent).toContain("Service readiness: Ready");
+  const values = el("account-checks-results").children.map((row: { children: { textContent: string }[] }) => row.children.map(cell => cell.textContent));
+  const checked = new Date(timestamp).toLocaleString();
+  expect(values).toEqual([
+    ["Primary (primary)", "Ready with no traffic routes", "Yes", "Yes", "Authenticated", "Match", "0", checked],
+    ["Secondary (secondary)", "Sign-in required", "Yes", "Yes", "Sign-in required", "Unknown", "2", checked],
+  ]);
+  expect(el("account-assignment-results").children[0].textContent).toBe("secondary · " + checked);
+});
+
+it("requires quota consent and verifies one configured model in the application's account order", async () => {
+  const { el, context, pending } = await dashboard();
+  const model = "fixture-model";
+  const config = {
+    revision: "routing-fixture", keys: [{ id: "client", label: "App" }], models: [model],
+    accounts: [
+      { id: "primary", label: "Primary", enabled: true, state: "ready" },
+      { id: "secondary", label: "Secondary", enabled: true, state: "ready" },
+      { id: "disabled", label: "Disabled", enabled: false, state: "disabled" },
+    ],
+    policy: {
+      accounts: [{ id: "primary" }, { id: "secondary" }, { id: "disabled" }],
+      keys: [{ keyId: "client", models: [model], accounts: ["secondary", "disabled", "primary"] }],
+      models: [{ modelId: model, accounts: ["primary", "secondary", "disabled"] }],
+    },
+  };
+  runInContext("key='app-credential';operatorToken='grant';operatorExpiry=Date.now()+60000;renderEnrollmentRouting(" + JSON.stringify(config) + ")", context);
+  el("verify-account-app").value = "client";
+  el("verify-account-app").listeners.change();
+  el("verify-account-model").value = model;
+  el("verify-account-model").listeners.change();
+  const choices = el("verify-account-target").children.map((option: { value: string }) => option.value);
+  expect(choices).toEqual(["", "*", "secondary", "primary"]);
+  el("verify-account-target").value = "*";
+  el("verify-account-target").listeners.change();
+  await el("verify-account-form").listeners.submit({ preventDefault() {} });
+  expect(pending).toHaveLength(1);
+  el("verify-account-confirm").checked = true;
+  const completion = el("verify-account-form").listeners.submit({ preventDefault() {} });
+  expect(JSON.parse(String(pending[1].body))).toEqual({ action: "account-model-verify", keyId: "client", model, confirm: true });
+  pending[1].resolve({ ok: true, json: async () => ({
+    results: [{ status: "throttled", accountId: "secondary", model, timestamp: "2026-11-27T18:00:00.000Z" }], stopped: true,
+  }) });
+  await completion;
+  expect(el("verify-account-status").textContent).toContain("stopped");
+  expect(el("verify-account-results").children[0].textContent).toContain("Secondary (secondary) · fixture-model · Throttled");
+  expect(el("verify-account-confirm").checked).toBe(false);
+});

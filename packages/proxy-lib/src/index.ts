@@ -37,8 +37,8 @@ export { RequestSources, sourceAddress, parseActivityQuery } from "./request-sou
 import { parseActivityQuery } from "./request-sources.js";
 import { runModelCheck } from "./model-checks.js";
 export { runModelCheck } from "./model-checks.js";
-import { operatorChecks } from "./operator-checks.js";
-export { operatorChecks } from "./operator-checks.js";
+import { accountChecksView, operatorChecks } from "./operator-checks.js";
+export { accountChecksView, operatorChecks } from "./operator-checks.js";
 export { dashboardResponse, operatorStatus } from "./dashboard.js";
 export { setupPiClient, piProvider } from "./client-setup.js";
 export { setupOpenClawClient } from "./client-setup.js";
@@ -173,6 +173,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
       const dashboard = dashboardResponse(pathname);
       if (dashboard) return dashboard;
       if (pathname === "/v1/proxy/status") {
+        if (new URL(req.url).searchParams.get("view") === "account-checks") return withCors(accountChecksView(gateway, scope), req);
         try { return withCors(Response.json(operatorStatus(pool, activity, parseActivityQuery(new URL(req.url).searchParams), gateway, scope), { headers: { "Cache-Control": "no-store" } }), req); }
         catch { return withCors(json(400, { error: { type: "invalid_activity_query", message: "Invalid activity range or pagination" } }), req); }
       }

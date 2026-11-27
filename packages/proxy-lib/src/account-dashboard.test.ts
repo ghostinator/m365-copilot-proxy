@@ -12,6 +12,7 @@ import { AffinityStore } from "./account-affinity.js";
 import { AccountRoutingStore } from "./account-routing-policy.js";
 import { ApiKeyStore } from "./api-keys.js";
 import { dashboardResponse } from "./dashboard.js";
+import { accountRoutingScript } from "./dashboard-account-routing-ui.js";
 import { createApp } from "./index.js";
 import { operatorAccess } from "./operator-access.js";
 import { gatewayObservationKey, UsageObservations } from "./usage-observations.js";
@@ -272,6 +273,47 @@ it("retains assignment without inventing attempts when a worker disappears", asy
   await new Promise(resolve => setImmediate(resolve));
   const status = await (await f.get("/v1/proxy/status", f.signed)).json();
   expect(status.sources.recent).toEqual([expect.objectContaining({ accountLabel: "Private Alpha", upstreamAttempts: 0, outcome: "cancelled" })]);
+});
+
+it("previews and applies an application's new-conversation rotation", async () => {
+  const f = gatewayFixture();
+  const elements = new Map<string, any>();
+  const el = (id: string) => {
+    if (!elements.has(id)) elements.set(id, {
+      value: "", options: [], listeners: {} as Record<string, () => unknown>,
+      replaceChildren(...children: any[]) { this.options = children; this.value = children[0]?.value ?? ""; },
+      addEventListener(event: string, callback: () => unknown) { this.listeners[event] = callback; },
+      querySelectorAll() { return this.options.map((label: any) => label.input).filter((input: any) => input.checked); },
+    });
+    return elements.get(id);
+  };
+  const context = createContext({
+    el, operatorLoginGeneration: 0, dashboardGateway: true, structuredClone,
+    operatorCommand: async (command: object) => {
+      const response = await f.command(command);
+      expect(response.status).toBe(200);
+      return response.json();
+    },
+    Option: class { constructor(readonly text: string, readonly value: string) {} },
+    document: { createElement: () => ({ addEventListener() {}, append(input: object) { Object.assign(this, { input }); } }) },
+    renderEnrollmentRouting() {}, refreshHistory() {},
+  });
+  el("routing-kind").value = "keys";
+  runInContext(accountRoutingScript, context);
+  await el("routing-refresh").listeners.click();
+  expect(el("routing-strategy").value).toBe("priority");
+  el("routing-strategy").value = "rotate";
+  el("routing-strategy").listeners.change();
+  await el("routing-preview").listeners.click();
+  expect(el("routing-diff").textContent).toContain("Rotate new conversations");
+  expect(f.routing.read().policy.keys[0]?.strategy).toBeUndefined();
+  await el("routing-apply").listeners.click();
+  expect(f.routing.read().policy.keys[0]?.strategy).toBe("rotate");
+  expect(f.routing.read().policy.keys[1]?.strategy).toBeUndefined();
+  expect(el("routing-strategy").value).toBe("rotate");
+  el("routing-kind").value = "models";
+  el("routing-kind").listeners.change();
+  expect(el("routing-strategy-label").hidden).toBe(true);
 });
 
 it("clears account labels, preview and selected quota view on lock and ignores late results", async () => {

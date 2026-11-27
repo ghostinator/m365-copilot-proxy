@@ -10,11 +10,12 @@ let dir: string;
 let workers: AccountWorkerClient;
 
 const bindingFor = (id: string) => createHash("sha256").update(id).digest("hex");
+const tenantFingerprint = "f".repeat(64);
 const request = { requestId: "test-request", assignmentId: "test-assignment", keyId: "legacy", body: { model: "gpt-5.5", messages: [{ role: "user" as const, content: "hello" }] } };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "m365-worker-"));
-  for (const id of ["alpha", "beta", "wrong", "missing", "restart", "registry"]) {
+  for (const id of ["alpha", "beta", "gamma", "wrong", "missing", "restart", "registry"]) {
     const root = join(dir, "accounts", id);
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const accountKey = bindingFor(id);
@@ -37,15 +38,26 @@ beforeEach(() => {
           process.exit(1);
         }
         if (id === 'restart') process.send({ version, nonce: 'stale', type: 'ready', accountKey: 'mismatched' });
-        if (id === 'missing') send({type:'sign-in-required', detail:'secret'});
-        else send({type:'ready', accountKey:readFileSync(join(root,'fixture-cache'),'utf8'), modelFingerprint:id === 'registry' ? 'stale-registry' : 'fixture'});
+        if (id === 'missing' || existsSync(join(root, 'fixture-sign-in-required'))) send({type:'sign-in-required', detail:'secret'});
+        else {
+          const evidenceFile = join(root, 'fixture-tenant');
+          const tenantEvidence = existsSync(evidenceFile) ? JSON.parse(readFileSync(evidenceFile, 'utf8')) : undefined;
+          send({type:'ready', accountKey:readFileSync(join(root,'fixture-cache'),'utf8'), modelFingerprint:id === 'registry' ? 'stale-registry' : 'fixture', tenantEvidence});
+        }
       }
       if (frame.type === 'run') {
+        if (requestId === 'crash') process.exit(1);
+        if (Object.hasOwn(frame, 'verification')) writeFileSync(join(root, 'verification'), String(frame.verification));
         appendFileSync(join(root,'requests'), 'run\\n');
         send({type:'headers', status:200, headers:[['Content-Type','text/plain'], ['Set-Cookie','private']]});
         send({type:'chunk', bytes:Buffer.from(id), sequence:0});
       }
       if (frame.type === 'ack') {
+        const renewed = join(root, 'fixture-renewal');
+        if (existsSync(renewed)) send({
+          type:'identity', accountKey: readFileSync(join(root,'fixture-cache'),'utf8'),
+          tenantEvidence:JSON.parse(readFileSync(renewed,'utf8')),
+        });
         appendFileSync(join(root,'requests'), 'ack\\n');
         send({type:'done', completion:{status:200, upstreamAttempts:1, upstreamFailures:0, model:'gpt-5.5', quota:{exhaustedUntil: id === 'beta' ? null : 123}}});
       }
@@ -148,6 +160,112 @@ describe("account workers", () => {
     await expect.poll(() => workers.status("restart").state, { timeout: 4000 }).toBe("ready");
   });
 
+  it("requires matching tenant evidence and a ready destination", async () => {
+    const expiresAt = Date.now() + 60_000;
+    writeFileSync(join(dir, "accounts", "alpha", "fixture-tenant"), JSON.stringify({ fingerprint: tenantFingerprint, expiresAt }));
+    writeFileSync(join(dir, "accounts", "beta", "fixture-tenant"), JSON.stringify({ fingerprint: tenantFingerprint, expiresAt }));
+    writeFileSync(join(dir, "accounts", "gamma", "fixture-tenant"), JSON.stringify({ fingerprint: "5".repeat(64), expiresAt }));
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    expect(workers.sameTenant("alpha", "beta")).toBe(false);
+    expect(await workers.start("beta")).toEqual({ state: "ready" });
+    expect(workers.sameTenant("alpha", "beta")).toBe(true);
+    expect(workers.status("alpha")).toEqual({ state: "ready" });
+    expect(await workers.start("gamma")).toEqual({ state: "ready" });
+    expect(workers.sameTenant("alpha", "gamma")).toBe(false);
+    writeFileSync(join(dir, "accounts", "beta", "identity.json"), "{}");
+    expect(workers.sameTenant("alpha", "beta")).toBe(false);
+  });
+
+  it("uses verified source evidence despite a registry mismatch and forgets revoked bindings", async () => {
+    let revoked = false;
+    await workers.close();
+    workers = new AccountWorkerClient({
+      dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => "fixture",
+      accountBinding: id => id === "registry" && revoked ? undefined : bindingFor(id),
+    });
+    const evidence = JSON.stringify({ fingerprint: tenantFingerprint, expiresAt: Date.now() + 60_000 });
+    for (const id of ["registry", "beta"]) writeFileSync(join(dir, "accounts", id, "fixture-tenant"), evidence);
+    expect(await workers.start("beta")).toEqual({ state: "ready" });
+    expect(await workers.start("registry")).toEqual({ state: "unavailable" });
+    expect(workers.sameTenant("registry", "beta")).toBe(true);
+    expect(workers.sameTenant("beta", "registry")).toBe(false);
+
+    revoked = true;
+    expect(workers.sameTenant("registry", "beta")).toBe(false);
+    revoked = false;
+    expect(workers.sameTenant("registry", "beta")).toBe(false);
+  });
+
+  it("keeps current source evidence through a transient exit until sign-in is required", async () => {
+    const evidence = JSON.stringify({ fingerprint: tenantFingerprint, expiresAt: Date.now() + 60_000 });
+    for (const id of ["alpha", "beta"]) writeFileSync(join(dir, "accounts", id, "fixture-tenant"), evidence);
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    expect(await workers.start("beta")).toEqual({ state: "ready" });
+    writeFileSync(join(dir, "accounts", "alpha", "fixture-sign-in-required"), "yes");
+    await expect(workers.run("alpha", { ...request, requestId: "crash" })).rejects.toThrow("unavailable");
+    expect(workers.status("alpha")).toEqual({ state: "unavailable" });
+    expect(workers.sameTenant("alpha", "beta")).toBe(true);
+    expect(workers.sameTenant("beta", "alpha")).toBe(false);
+    await expect.poll(() => workers.status("alpha").state, { timeout: 4000 }).toBe("sign-in-required");
+    expect(workers.sameTenant("alpha", "beta")).toBe(false);
+  });
+
+  it("clears source evidence when a retiring worker reports missing auth", async () => {
+    let fingerprint = "fixture";
+    await workers.close();
+    workers = new AccountWorkerClient({
+      dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => fingerprint, accountBinding: bindingFor,
+    });
+    const evidence = JSON.stringify({ fingerprint: tenantFingerprint, expiresAt: Date.now() + 60_000 });
+    for (const id of ["alpha", "beta"]) writeFileSync(join(dir, "accounts", id, "fixture-tenant"), evidence);
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    expect(await workers.start("beta")).toEqual({ state: "ready" });
+    const reply = await workers.run("alpha", request);
+    fingerprint = "replacement";
+    expect(workers.status("alpha")).toEqual({ state: "unavailable" });
+    fingerprint = "fixture";
+    expect(workers.sameTenant("alpha", "beta")).toBe(true);
+    writeFileSync(join(dir, "accounts", "alpha", "fixture-renewal"), "null");
+    await new Response(reply.body).text();
+    await reply.completion;
+    expect(workers.sameTenant("alpha", "beta")).toBe(false);
+  });
+
+  it("fails closed for ready legacy workers and expired tenant evidence", async () => {
+    writeFileSync(join(dir, "accounts", "alpha", "fixture-tenant"), JSON.stringify({
+      fingerprint: tenantFingerprint, expiresAt: Date.now() - 1,
+    }));
+    writeFileSync(join(dir, "accounts", "gamma", "fixture-tenant"), JSON.stringify({
+      fingerprint: tenantFingerprint, expiresAt: Date.now() + 60_000,
+    }));
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    expect(await workers.start("beta")).toEqual({ state: "ready" });
+    expect(await workers.start("gamma")).toEqual({ state: "ready" });
+    expect(workers.sameTenant("beta", "gamma")).toBe(false);
+    expect(workers.sameTenant("alpha", "gamma")).toBe(false);
+
+    writeFileSync(join(dir, "accounts", "alpha", "fixture-renewal"), JSON.stringify({
+      fingerprint: tenantFingerprint, expiresAt: Date.now() + 60_000,
+    }));
+    const reply = await workers.run("alpha", request);
+    await new Response(reply.body).text();
+    await reply.completion;
+    expect(workers.sameTenant("alpha", "gamma")).toBe(true);
+  });
+
+  it("sends the verification flag only for an explicit verification run", async () => {
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    const signalFile = join(dir, "accounts", "alpha", "verification");
+    const normal = await workers.run("alpha", { ...request, verification: false });
+    await new Response(normal.body).text();
+    await normal.completion;
+    expect(() => readFileSync(signalFile)).toThrow(/ENOENT/);
+    const verification = await workers.run("alpha", { ...request, verification: true });
+    await new Response(verification.body).text();
+    await verification.completion;
+    expect(readFileSync(signalFile, "utf8")).toBe("true");
+  });
+
   it("keeps quota signals separate and holds chunks until consumption", async () => {
     await workers.start("alpha");
     await workers.start("beta");
@@ -181,16 +299,21 @@ describe("account workers", () => {
     let fingerprint = "fixture";
     await workers.close();
     workers = new AccountWorkerClient({ dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => fingerprint, accountBinding: bindingFor });
-    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    const starting = workers.start("alpha");
+    expect(workers.localStatus("alpha")).toEqual({ starting: true, registry: "unknown" });
+    expect(await starting).toEqual({ state: "ready" });
+    expect(workers.localStatus("alpha")).toEqual({ starting: false, registry: "match" });
     const reply = await workers.run("alpha", request);
     fingerprint = "replacement";
     expect(workers.status("alpha").state).toBe("unavailable");
+    expect(workers.localStatus("alpha")).toEqual({ starting: false, registry: "mismatch" });
     expect((await workers.start("alpha")).state).toBe("unavailable");
     await expect(workers.run("alpha", { ...request, requestId: "another" })).rejects.toThrow("unavailable");
     expect(await new Response(reply.body).text()).toBe("alpha");
     expect((await reply.completion).status).toBe(200);
     fingerprint = "fixture";
     await expect.poll(() => workers.status("alpha").state, { timeout: 4000 }).toBe("ready");
+    expect(workers.localStatus("alpha")).toEqual({ starting: false, registry: "match" });
     expect(readFileSync(join(dir, "accounts", "alpha", "launches"), "utf8")).toBe("init\ninit\n");
   });
 

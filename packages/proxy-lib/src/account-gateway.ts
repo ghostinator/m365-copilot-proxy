@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { boundedBytes, getAvailableModels, meteredBudgetOf } from "@m365-copilot/core";
 import { AffinityConflict, makeAffinityInput, type AffinityStore } from "./account-affinity.js";
-import { chooseAccount, legacyAccountFor, permittedAccounts, type AccountRoutingStore, type RoutingPolicy } from "./account-routing-policy.js";
+import { AccountHandoff, HANDOFF_TEXT_LIMIT, HandoffError, type HandoffInput } from "./account-handoff.js";
+import { AccountRotation, chooseAccount, legacyAccountFor, permittedAccounts, type AccountRoutingStore, type RoutingPolicy } from "./account-routing-policy.js";
 import { gatewayObservationKey, UsageObservations } from "./usage-observations.js";
 import { workerQuotaReset, type AccountWorkerClient, type WorkerCompletion } from "./account-worker.js";
 import type { ApiKeyStore, ApplicationKey } from "./api-keys.js";
 import type { ClientAdapterRequest } from "./client-adapter-types.js";
-import type { RequestTrace } from "./http-activity.js";
+import type { HttpActivity, RequestTrace } from "./http-activity.js";
 import { SessionPool } from "./session-pool.js";
 import { drainingResponse } from "./service-control.js";
 
@@ -23,8 +25,14 @@ type GatewayOptions = {
   };
   keys: Pick<ApiKeyStore, "authorize"> & Partial<Pick<ApiKeyStore, "status">>;
   routing: Pick<AccountRoutingStore, "read"> & Partial<Pick<AccountRoutingStore, "path" | "preview" | "save">>;
-  affinity: Pick<AffinityStore, "lookup" | "reserve" | "acknowledge" | "close">;
-  workers: Pick<AccountWorkerClient, "start" | "status" | "run" | "close"> & Partial<Pick<AccountWorkerClient, "enrolledIds" | "enrolledBinding">>;
+  affinity: Pick<AffinityStore, "lookup" | "reserve" | "acknowledge" | "close"> & Partial<Pick<AffinityStore, "accountForConversation">>;
+  workers: Pick<AccountWorkerClient, "start" | "status" | "run" | "close"> & Partial<Pick<AccountWorkerClient, "enrolledIds" | "enrolledBinding" | "sameTenant" | "localStatus">>;
+};
+type ModelVerification = { keyId: string; model: string; accountId?: string };
+type ModelCheck = Required<ModelVerification> & {
+  status: "verified" | "unavailable" | "throttled" | "failed";
+  timestamp: string;
+  message?: string;
 };
 
 const statusTypes: Record<number, string> = {
@@ -45,6 +53,11 @@ const conflict = (kind: "ambiguous" | "unbound-continuation") => gatewayError(40
 
 export class AccountGateway {
   private readonly admission = new SessionPool();
+  private readonly rotation = new AccountRotation();
+  private readonly handoff = new AccountHandoff();
+  private readonly modelChecks: ModelCheck[] = [];
+  private readonly assignments: Array<{ accountId: string; timestamp: string }> = [];
+  private verifying = false;
   private closing?: Promise<void>;
 
   readonly observations: UsageObservations;
@@ -80,6 +93,9 @@ export class AccountGateway {
   }
   enrolledAccountIds() { return this.options.workers.enrolledIds?.() ?? []; }
   enrolledAccountBinding(id: string) { return this.options.workers.enrolledBinding?.(id); }
+  accountWorkerLocalStatus(id: string) { return this.options.workers.localStatus?.(id) ?? { starting: false, registry: "unknown" as const }; }
+  latestModelChecks() { return [...this.modelChecks]; }
+  recentAccountAssignments() { return [...this.assignments]; }
   previewRouting(revision: string, policy: unknown) {
     if (!this.options.routing.preview) throw new Error("Routing changes are unavailable.");
     return this.options.routing.preview(revision, policy);
@@ -87,6 +103,7 @@ export class AccountGateway {
   applyRouting(revision: string, policy: RoutingPolicy) {
     if (!this.options.routing.save) throw new Error("Routing changes are unavailable.");
     const applied = this.options.routing.save(revision, policy);
+    this.rotation.reconcile(applied.policy);
     // Policy is already committed. Readiness can retry a worker that fails to start.
     try { this.warmWorkers(applied.policy); } catch { /* leave asynchronous startup to readiness */ }
     return applied;
@@ -130,7 +147,168 @@ export class AccountGateway {
 
   private choose(policy: RoutingPolicy, keyId: string, model: string, pinnedAccountId?: string) {
     const states = new Map(permittedAccounts(policy, keyId, model).map(id => [id, this.accountStatus(id)]));
-    return chooseAccount(policy, { keyId, model, pinnedAccountId }, states);
+    return chooseAccount(policy, { keyId, model, pinnedAccountId, rotation: this.rotation }, states);
+  }
+
+  private recordAssignment(accountId: string) {
+    this.assignments.unshift({ accountId, timestamp: new Date().toISOString() });
+    if (this.assignments.length > 100) this.assignments.pop();
+  }
+
+  private configuredKey(keyId: string): ApplicationKey | undefined {
+    const keys = this.applicationKeys();
+    if (keyId === "legacy" && keys?.legacyConfigured) return { id: keyId, label: "Legacy API key" };
+    const key = keys?.keys.find(key => key.id === keyId && !key.revokedAt);
+    return key && { id: key.id, label: key.label };
+  }
+
+  private verifyHandoffRoute(application: ApplicationKey, input: HandoffInput) {
+    if (this.closing || !input.context.trim() || input.context.length > HANDOFF_TEXT_LIMIT
+      || !getAvailableModels().includes(input.model) || application.id !== input.keyId || !this.configuredKey(input.keyId)) {
+      throw new HandoffError("Enter reviewed context and the active application key for the selected model.");
+    }
+    const { policy } = this.options.routing.read();
+    const allowed = permittedAccounts(policy, input.keyId, input.model);
+    if (input.source === input.destination || !allowed.includes(input.source) || !allowed.includes(input.destination)) {
+      throw new HandoffError("Choose two distinct accounts granted for this application and model.");
+    }
+    if (input.sourceConversationId && this.options.affinity.accountForConversation?.(input.keyId, input.sourceConversationId) !== input.source) {
+      throw new HandoffError("The original conversation ID does not belong to the selected account and application.");
+    }
+    if (!this.options.workers.sameTenant?.(input.source, input.destination)) {
+      throw new HandoffError("Both accounts need current, verified membership in the same Microsoft tenant.");
+    }
+    const destination = this.choose(policy, input.keyId, input.model, input.destination);
+    if (!("accountId" in destination)) throw new HandoffError(destination.reason);
+  }
+
+  previewHandoff(application: ApplicationKey, input: HandoffInput) {
+    this.verifyHandoffRoute(application, input);
+    return this.handoff.preview(input);
+  }
+
+  finishHandoff(application: ApplicationKey, input: HandoffInput, token: string) {
+    const conversationId = this.handoff.validate(input, token);
+    this.verifyHandoffRoute(application, input);
+    const text = this.handoff.text(input.context, conversationId);
+    const body = { model: input.model, messages: [{ role: "user" as const, content: text }] };
+    this.options.affinity.reserve(makeAffinityInput(input.keyId, body, conversationId, true), input.destination, {
+      reviewedModel: input.model, onCreated: () => this.recordAssignment(input.destination),
+    });
+    return { conversationId, model: input.model, destination: input.destination, headers: { "X-Conversation-Id": conversationId }, text };
+  }
+
+  async verifyModel(request: Request, input: ModelVerification, activity?: HttpActivity) {
+    const { keyId, model } = input;
+    const policy = this.options.routing.read().policy;
+    const candidates = permittedAccounts(policy, keyId, model).filter(id => policy.accounts.some(account => account.id === id && account.enabled));
+    const selected = input.accountId ? candidates.filter(id => id === input.accountId) : candidates;
+    if (this.verifying || !this.configuredKey(keyId) || !getAvailableModels().includes(model) || !selected.length) {
+      throw new Error("Choose an active application and a model with an enabled account. Wait for any verification already in progress.");
+    }
+    const presenting = this.authorize(request.headers);
+    if (presenting instanceof Response) throw new Error("Connect with a proxy application key to verify a model.");
+    const signal = AbortSignal.any([request.signal, this.admission.shutdown.signal, AbortSignal.timeout(120_000)]);
+    const results: ModelCheck[] = [];
+    this.verifying = true;
+    try {
+      let nextCheckAt = 0;
+      for (const accountId of selected) {
+        if (signal.aborted) return { results, stopped: true };
+        if (nextCheckAt > Date.now()) {
+          await delay(nextCheckAt - Date.now(), undefined, { signal }).catch(() => {});
+          if (signal.aborted) return { results, stopped: true };
+        }
+        const result = await this.verifyOne(request, presenting, { keyId, model, accountId }, signal, activity);
+        results.push(result);
+        this.modelChecks.unshift(result);
+        if (this.modelChecks.length > 100) this.modelChecks.pop();
+        if (result.status === "throttled" || signal.aborted) return { results, stopped: true };
+        if (result.status !== "unavailable") nextCheckAt = Date.now() + 15_000;
+      }
+      return { results, stopped: false };
+    } finally {
+      this.verifying = false;
+    }
+  }
+
+  private async verifyOne(request: Request, presenting: ApplicationKey, input: Required<ModelVerification>, parentSignal: AbortSignal, activity?: HttpActivity): Promise<ModelCheck> {
+    const { keyId, model, accountId } = input;
+    const result = (status: ModelCheck["status"], message?: string): ModelCheck =>
+      ({ ...input, status, timestamp: new Date().toISOString(), ...(message ? { message } : {}) });
+    const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(40_000)]);
+    const trace = activity?.begin("POST", "/v1/proxy/model-check", true);
+    const terminal = Promise.withResolvers<void>();
+    let httpStatus = 503;
+    let release: (() => void) | undefined;
+    let observed = false;
+    const observe = (info: WorkerCompletion) => {
+      if (observed) return;
+      observed = true;
+      this.recordWorkerCompletion(trace ?? undefined, accountId, model, info);
+    };
+    try {
+      trace?.phase("queued");
+      release = await this.admission.acquire(signal, keyId);
+      const authorization = this.authorize(request.headers);
+      const application = this.configuredKey(keyId);
+      if (authorization instanceof Response || authorization.id !== presenting.id || !application || drainingResponse(request)) {
+        httpStatus = 409;
+        trace?.result(409);
+        return result("unavailable", "The application or proxy is unavailable.");
+      }
+      trace?.applicationKey(application);
+      trace?.admitted();
+      trace?.chat(model, false);
+      const choice = this.choose(this.options.routing.read().policy, keyId, model, accountId);
+      if (!("accountId" in choice)) {
+        httpStatus = choice.status;
+        trace?.result(choice.status);
+        return result("unavailable", choice.reason);
+      }
+      signal.throwIfAborted();
+      trace?.accountDispatch?.(accountId, terminal.promise);
+      const reply = await this.options.workers.run(accountId, {
+        requestId: trace?.id ?? randomUUID(), keyId, assignmentId: randomUUID(), verification: true,
+        body: { model, max_tokens: 64, messages: [{ role: "user", content: "Reply with the single word OK to confirm this account's model route is responding." }] },
+      }, signal, observe);
+      const data = await boundedBytes(new Response(reply.body), 64 * 1024, signal).catch(() => null);
+      const info = await reply.completion;
+      observe(info);
+      if (info.status === 429 || reply.status === 429) {
+        httpStatus = 429;
+        return result("throttled", "Account or model allowance is limited. Verification stopped.");
+      }
+      if (signal.aborted || info.status === 499) {
+        httpStatus = 499;
+        return result("failed", "Verification expired or was cancelled.");
+      }
+      const text = data && reply.status < 300 && JSON.parse(data.toString("utf8")).choices?.[0]?.message?.content;
+      if (info.status < 300 && info.model === model && info.upstreamAttempts === 1 && typeof text === "string" && text.trim()) {
+        httpStatus = 200;
+        return result("verified");
+      }
+      httpStatus = Math.max(502, reply.status, info.status);
+      return result("failed", "The selected model did not return a usable reply in one attempt.");
+    } catch {
+      httpStatus = signal.aborted ? 499 : 503;
+      return result("failed", signal.aborted ? "Verification expired or was cancelled." : "Verification could not finish.");
+    } finally {
+      trace?.(httpStatus);
+      terminal.resolve();
+      release?.();
+    }
+  }
+
+  private recordWorkerCompletion(trace: RequestTrace | undefined, accountId: string, model: string, info: WorkerCompletion) {
+    trace?.result(info.status);
+    if (info.model !== model) return;
+    const reset = workerQuotaReset(info);
+    trace?.accountAttempts?.(model, info.upstreamAttempts, info.upstreamFailures);
+    if (this.options.routing.path && (info.quota?.metering || typeof reset === "number")) {
+      this.observations.record(gatewayObservationKey(accountId), model, model, info.quota?.metering, Date.now(), reset ?? undefined);
+    }
+    return reset;
   }
 
   async complete(request: Request, parsed: ClientAdapterRequest, authorization: ApplicationKey, trace?: RequestTrace, modelOmitted = false): Promise<Response> {
@@ -183,7 +361,13 @@ export class AccountGateway {
       const choice = this.choose(policy, keyId, model, match.kind === "pinned" ? match.assignment.accountId : legacy);
       if (!("accountId" in choice)) return adaptError(gatewayError(choice.status, choice.reason, choice.retryAfterSeconds ?? (choice.status === 503 ? 5 : undefined)));
 
-      const assignment = this.options.affinity.reserve(input, choice.accountId, { allowUnboundContinuation: legacy !== undefined });
+      const assignment = this.options.affinity.reserve(input, choice.accountId, {
+        allowUnboundContinuation: legacy !== undefined,
+        onCreated: () => {
+          this.recordAssignment(choice.accountId);
+          if (match.kind === "new") this.rotation.recordAssignment(policy, keyId, model, choice.accountId);
+        },
+      });
       const finalAuthorization = this.authorize(request.headers);
       if (finalAuthorization instanceof Response) return adaptError(finalAuthorization);
       if (finalAuthorization.id !== keyId) return adaptError(unauthenticated());
@@ -202,14 +386,8 @@ export class AccountGateway {
         if (observed) return;
         observed = true;
         workerCompletion = info;
-        trace?.result(info.status);
-        if (info.model !== model) return;
-        const reset = workerQuotaReset(info);
+        const reset = this.recordWorkerCompletion(trace, assignment.accountId, model, info);
         allowanceExhausted = info.status === 429 && reset !== undefined;
-        trace?.accountAttempts?.(model, info.upstreamAttempts, info.upstreamFailures);
-        if (this.options.routing.path && (info.quota?.metering || typeof reset === "number")) {
-          this.observations.record(gatewayObservationKey(assignment.accountId), model, model, info.quota?.metering, Date.now(), reset ?? undefined);
-        }
       };
       const reply = await this.options.workers.run(assignment.accountId, {
         requestId: trace?.id ?? randomUUID(), keyId, assignmentId: assignment.id, body,

@@ -11,5 +11,5 @@ export { operatorAccess, registerServiceController, AccountGateway, AccountRouti
 
 export { historyBackups } from "@m365-copilot/proxy-lib";
 
-export { authenticationAccountKey, cachedMigrationAccount, BoundAccountError, enrollAuthenticationAccount } from "@m365-copilot/core";
+export { authenticationAccountKey, authenticationTenantEvidence, cachedMigrationAccount, BoundAccountError, enrollAuthenticationAccount } from "@m365-copilot/core";
 export { AccountWorkerClient, accountDataRoot, accountModelFingerprint, accountProcessEnv, readAccountBinding, runAccountWorker, SessionPool, handleChatCompletion, withAccountEnrollment } from "@m365-copilot/proxy-lib";

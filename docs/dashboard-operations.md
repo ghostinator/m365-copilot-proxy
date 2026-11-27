@@ -211,22 +211,55 @@ model incidents. Use fixture data; do not trigger live failures just for screens
 ## Account routing in opt-in gateway mode
 
 Follow the [supervised rollout and rollback](windows-service.md#opt-in-to-account-routing)
-before adding a second account. Enroll Microsoft accounts on the host with
-`m365-proxy accounts enroll <id>` while the proxy is stopped. Unlock **Settings →
-Operator access**, then open **Settings → Account routing**. Enable an enrolled
-account and set its local label. For each application key, choose its models,
-default model and ordered eligible accounts. Set each model's eligible accounts.
-Preview the routing policy before applying it. A newer policy revision, a restart
-or a changed proposal requires another preview.
+to enable gateway mode. Unlock **Settings → Operator access**, then use
+**Accounts → Enroll account**. Complete Microsoft sign-in on the Windows host.
+Enable the enrolled account under **Accounts → Account routing** and set the
+accounts granted to each application and model. Preview and apply the routing
+policy. A newer policy revision, a restart or a changed proposal requires
+another preview.
+
+**Check all accounts** shows each worker's observed authentication, registry
+match and the number of model routes configured for at least one active
+application. Trusted full-read viewers can run this local check without a key.
+It sends no Microsoft chat. **Verify a model** requires an operator grant, a
+connected application key and explicit quota confirmation. It targets the
+selected account or sweeps the eligible accounts sequentially, with a delay
+between requests. It stops at an upstream rate limit. Each result describes
+the selected model and account at the recorded time. The Accounts panel keeps
+recent assignments and verification results for the current proxy process.
+Dispatched checks also appear in saved request history.
+
+Each application can use **Priority and fallback** (the default) or **Rotate
+new conversations**. Rotation advances after a new assignment for a particular
+application and model. It skips workers that are disabled, unready or have an
+observed model allowance wall. The rotation cursor resets when the proxy
+restarts or the effective account order changes. Existing conversations keep
+their assigned account.
+
+**Continue on another account** requires the key of the selected application
+and an operator grant. Select the original and destination accounts and a
+model available on both. Paste a recap or load a plain-text export and edit it
+to remove credentials, attachments and raw tool payloads. If your client set
+an original conversation ID, enter it to check the source assignment. Preview
+and prepare the continuation. The proxy requires current identity evidence
+for both accounts in the same Microsoft tenant. A worker with missing or
+expired evidence needs to refresh its sign-in.
+
+Copy the returned `X-Conversation-Id` header and use the selected model when
+sending the continuation text as the first user message of a new chat. Keep
+the header on later turns. Preparing the package uses no Microsoft quota.
+The original conversation stays assigned to its original account. The proxy
+stores hashes for the reviewed opener and the new assignment, while the text
+stays in the dashboard until you submit it from your client.
 
 In **Models**, use **Serving account** to inspect saved requests, upstream
 attempts and observed allowance by account. **Legacy / unassigned** includes
 history recorded before attribution. Readiness reports aggregate service health.
-Check the particular account in **Account routing** before assigning a key to it.
+Use **Accounts → Check all accounts** for individual worker readiness.
 
 Application credentials see scoped status and model usage for their own key.
-An allowlisted address without a key sees redacted aggregates. Shared
-diagnostics, metrics, exports, backups, and retained recordings require operator
-access. Active model checks and arming new recordings return HTTP 409 in this
-mode. Model registry previews work while running. Applying a registry change
-requires a gateway restart.
+Full-read allowlisted addresses can view activity across all accounts without
+a key. Aggregate-only addresses see redacted totals. Shared diagnostics,
+metrics, exports, backups, and retained recordings require operator access.
+Arming new recordings returns HTTP 409 in gateway mode. Model registry previews
+work while running. Applying a registry change requires a gateway restart.

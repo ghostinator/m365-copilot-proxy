@@ -1,7 +1,30 @@
 export const dashboardAccountsHtml = String.raw`<section><h2>Accounts</h2>
 <ul id="accounts-list"><li>Loading accounts…</li></ul>
-<div id="accounts-sign-in"><p>Connect an application key and sign in to enroll accounts or change routing.</p>
+<div id="accounts-sign-in"><p>Connect an application key and sign in to enroll accounts, verify a model, or change routing.</p>
 <button type="button" id="accounts-access">Open operator sign-in</button></div></section>
+<section id="account-checks-panel" hidden><h2>Account checks</h2>
+<button type="button" id="check-all-accounts">Check all accounts</button>
+<p id="account-checks-status" role="status">Uses local worker status and routing configuration.</p>
+<div id="account-checks-table" class="table-wrap" role="region" aria-label="Local account checks" tabindex="0" hidden>
+<table><thead><tr><th>Account</th><th>Status</th><th>Enrolled</th><th>Enabled</th><th>Worker auth</th><th>Registry match</th><th>Granted model routes</th><th>Checked</th></tr></thead>
+<tbody id="account-checks-results"></tbody></table></div>
+<details id="account-recent-assignments" hidden><summary>Recent new assignments</summary><ul id="account-assignment-results"></ul></details>
+</section>
+<section id="verify-account-panel" hidden><h2>Verify a model</h2>
+<form id="verify-account-form"><fieldset id="verify-account-controls"><legend>Choose a route</legend>
+<div class="filter-controls">
+<label for="verify-account-app">Application key</label><select id="verify-account-app" required></select>
+<label for="verify-account-model">Configured model</label><select id="verify-account-model" required></select>
+<label for="verify-account-target">Account</label><select id="verify-account-target" required></select>
+</div>
+<p id="verify-account-coverage"></p>
+<label><input type="checkbox" id="verify-account-confirm" required> I approve sending one Microsoft chat per selected account. This can use model quota.</label>
+<button type="submit" id="verify-account-submit" disabled>Verify a model</button>
+</fieldset></form>
+<p id="verify-account-status" role="status"></p>
+<ul id="verify-account-results"></ul>
+<small>Each result describes one sample on the tested route at the recorded time.</small>
+</section>
 <section id="enrollment-panel" hidden><h2>Enroll a Microsoft account</h2>
 <p>Finish Microsoft sign-in and MFA in the browser window on the Windows VM.</p>
 <form id="enrollment-form"><fieldset id="enrollment-controls" disabled>
@@ -17,6 +40,7 @@ export const dashboardAccountsHtml = String.raw`<section><h2>Accounts</h2>
 
 export const dashboardAccountsScript = String.raw`
 let enrollmentPending=false,enrollmentState=null,lastEnrollment=null,lastActivated=null,quickRouting=null,quickPreview=null,quickBusy=false;
+let accountChecksBusy=false,accountVerifyBusy=false,accountVerifyTargets=[];
 
 function renderDashboardAccounts(accounts) {
   const list=el('accounts-list');
@@ -31,6 +55,126 @@ function renderDashboardAccounts(accounts) {
   list.replaceChildren(...items);
 }
 
+const accountCheckLabels={
+  ready:'Ready', 'ready-unrouted':'Ready with no traffic routes', disabled:'Disabled', starting:'Starting',
+  'sign-in-required':'Sign-in required', unavailable:'Unavailable', unknown:'Unknown',
+  match:'Match', mismatch:'Mismatch', verified:'Verified', throttled:'Throttled', failed:'Failed'
+};
+function accountCheckLabel(value){return accountCheckLabels[value]||value}
+function checkedAt(timestamp){return new Date(timestamp).toLocaleString()}
+function verificationAccountName(id){
+  const label=quickRouting?.accounts.find(account=>account.id===id)?.label;
+  return label&&label!==id?label+' ('+id+')':id;
+}
+
+function renderAccountVerification(results) {
+  list('verify-account-results',results.map(result=>{
+    const application=quickRouting?.keys.find(app=>app.id===result.keyId)?.label||result.keyId;
+    return [verificationAccountName(result.accountId),result.model,accountCheckLabel(result.status),
+      application,checkedAt(result.timestamp),result.message].filter(Boolean).join(' · ');
+  }), 'No verification results yet.');
+}
+
+function renderAccountChecks(result) {
+  el('account-checks-status').textContent='Service readiness: '+(result.ready?'Ready':'Unavailable')+' · Checked '+checkedAt(result.timestamp);
+  el('account-checks-table').hidden=!result.accounts.length;
+  el('account-checks-results').replaceChildren(...result.accounts.map(account=>{
+    const row=document.createElement('tr');
+    for(const value of [account.label===account.id?account.id:account.label+' ('+account.id+')',
+      accountCheckLabel(account.state),account.enrolled?'Yes':'No',account.enabled?'Yes':'No',
+      account.workerAuth==='ready'?'Authenticated':accountCheckLabel(account.workerAuth),
+      accountCheckLabel(account.registry),account.routeCount,checkedAt(account.timestamp)]){
+      const cell=document.createElement('td');cell.textContent=String(value);row.append(cell);
+    }
+    return row;
+  }));
+  el('account-recent-assignments').hidden=false;
+  list('account-assignment-results',(result.recentAssignments||[]).map(assignment=>
+    verificationAccountName(assignment.accountId)+' · '+checkedAt(assignment.timestamp)
+  ), 'No recent assignments.');
+  if(!accountVerifyBusy)renderAccountVerification(result.modelChecks||[]);
+}
+
+let accountViewer=false;
+function setDashboardAccountCheckAccess(scope) {
+  accountViewer=scope==='viewer';
+  el('account-checks-panel').hidden=!accountViewer&&scope!=='operator';
+}
+
+async function checkDashboardAccounts() {
+  if(accountChecksBusy||!operatorToken&&!accountViewer)return;
+  const generation=operatorLoginGeneration;
+  accountChecksBusy=true;
+  el('check-all-accounts').disabled=true;
+  el('account-checks-status').textContent='Checking local account status…';
+  try {
+    const result=operatorToken?await operatorCommand({action:'account-checks'}):await fetch('/v1/proxy/status?view=account-checks',{
+      headers:dashboardReadHeaders(),cache:'no-store',signal:AbortSignal.timeout(8000)
+    }).then(response=>{if(!response.ok)throw Error('The all-account dashboard view is required.');return response.json()});
+    if(generation===operatorLoginGeneration)renderAccountChecks(result);
+  }catch(error){
+    if(generation===operatorLoginGeneration)el('account-checks-status').textContent=error.message;
+  }finally{
+    if(generation===operatorLoginGeneration){
+      accountChecksBusy=false;el('check-all-accounts').disabled=false;
+    }
+  }
+}
+
+function accountVerificationAccounts(rule,model) {
+  const {policy,accounts}=quickRouting;
+  const grant=policy.models?.find(route=>route.modelId===model)?.accounts;
+  if(!Array.isArray(grant))return [];
+  const defaults=policy.defaultAccountOrder;
+  const ids=Array.isArray(rule.accounts)?rule.accounts
+    :rule.accounts==='default'&&Array.isArray(defaults)?grant.filter(id=>defaults.includes(id)):[];
+  return ids.filter(id=>grant.includes(id)&&accounts.some(account=>account.id===id&&account.enabled));
+}
+
+function updateAccountVerificationSelection() {
+  if(!quickRouting)return;
+  const app=el('verify-account-app'),model=el('verify-account-model'),target=el('verify-account-target');
+  const rule=quickRouting.policy.keys?.find(rule=>rule.keyId===app.value);
+  const models=Array.isArray(rule?.models)
+    ?(quickRouting.models||[]).filter(model=>rule.models.includes(model)&&accountVerificationAccounts(rule,model).length):[];
+  routingOptions('verify-account-model',[['','Select a model'],...models.map(model=>[model,model])],models.includes(model.value)?model.value:'');
+  accountVerifyTargets=model.value?accountVerificationAccounts(rule,model.value):[];
+  const allLabel='All eligible accounts ('+accountVerifyTargets.length+')';
+  routingOptions('verify-account-target',[['','Select an account'],...(accountVerifyTargets.length?[['*',allLabel]]:[]),
+    ...accountVerifyTargets.map(id=>[id,verificationAccountName(id)])],
+    accountVerifyTargets.length&&(target.value==='*'||accountVerifyTargets.includes(target.value))?target.value:'');
+  el('verify-account-coverage').textContent=app.value&&!models.length?'No model is granted to an enabled account for this application.'
+    :accountVerifyTargets.length?'Configured account order · '+accountVerifyTargets.map(verificationAccountName).join(' → '):'';
+  el('verify-account-submit').disabled=accountVerifyBusy||!target.value;
+}
+
+async function verifyDashboardAccount(event) {
+  event.preventDefault();
+  const accountId=el('verify-account-target').value;
+  if(accountVerifyBusy||!operatorToken||!key||!el('verify-account-confirm').checked
+    ||!accountVerifyTargets.length||(accountId!=='*'&&!accountVerifyTargets.includes(accountId)))return;
+  const generation=operatorLoginGeneration;
+  const model=el('verify-account-model').value,keyId=el('verify-account-app').value;
+  accountVerifyBusy=true;
+  el('verify-account-controls').disabled=true;
+  el('verify-account-confirm').checked=false;
+  el('verify-account-status').textContent='Verifying '+model+'…';
+  try {
+    const result=await operatorCommand({action:'account-model-verify',keyId,model,...(accountId==='*'?{}:{accountId}),confirm:true});
+    if(generation!==operatorLoginGeneration)return;
+    renderAccountVerification(result.results);
+    el('verify-account-status').textContent=result.stopped?'Verification stopped.'
+      :'Verification finished for '+result.results.length+' account'+(result.results.length===1?'':'s')+'.';
+  }catch(error){
+    if(generation===operatorLoginGeneration)el('verify-account-status').textContent=error.message;
+  }finally{
+    if(generation===operatorLoginGeneration){
+      accountVerifyBusy=false;el('verify-account-controls').disabled=false;
+      updateAccountVerificationSelection();
+    }
+  }
+}
+
 function clearQuickPreview() {
   quickPreview=null;
   el('quick-routing-status').textContent='';
@@ -43,6 +187,13 @@ function resetDashboardEnrollment() {
   el('accounts-sign-in').hidden=false;el('enrollment-panel').hidden=true;el('quick-routing').hidden=true;
   el('enrollment-controls').disabled=true;el('enrollment-id').value='';el('enrollment-status').textContent='';
   el('quick-account').replaceChildren();el('quick-key').replaceChildren();
+  accountChecksBusy=false;accountVerifyBusy=false;accountVerifyTargets=[];
+  for(const id of ['account-checks-panel','account-checks-table','account-recent-assignments','verify-account-panel'])el(id).hidden=true;
+  for(const id of ['account-checks-results','account-assignment-results','verify-account-app','verify-account-model','verify-account-target','verify-account-results'])el(id).replaceChildren();
+  for(const id of ['verify-account-coverage','verify-account-status'])el(id).textContent='';
+  el('account-checks-status').textContent='Uses local worker status and routing configuration.';
+  el('check-all-accounts').disabled=false;el('verify-account-controls').disabled=false;
+  el('verify-account-confirm').checked=false;el('verify-account-submit').disabled=true;
   clearQuickPreview();
 }
 
@@ -51,7 +202,14 @@ function renderEnrollmentRouting(result) {
   if(!operatorToken||!key)return;
   el('accounts-sign-in').hidden=true;el('enrollment-panel').hidden=false;
   if(quickRouting?.revision!==result.revision)clearQuickPreview();
+  const previousRevision=quickRouting?.revision;
   quickRouting=result;
+  el('account-checks-panel').hidden=false;el('verify-account-panel').hidden=false;
+  const selectedApp=el('verify-account-app').value;
+  routingOptions('verify-account-app',[['','Select an application key'],...result.keys.map(app=>[app.id,app.label])],
+    result.keys.some(app=>app.id===selectedApp)?selectedApp:'');
+  if(previousRevision!==result.revision||el('verify-account-app').value!==selectedApp)el('verify-account-confirm').checked=false;
+  updateAccountVerificationSelection();
   const routed=new Set(result.policy.accounts.map(account=>account.id));
   const eligible=result.accounts.filter(account=>!routed.has(account.id)&&account.state==='disabled');
   const selectedAccount=el('quick-account').value,selectedKey=el('quick-key').value;
@@ -151,6 +309,12 @@ async function quickRoute(apply) {
 }
 
 el('accounts-access').addEventListener('click',()=>jumpToDashboardSettings(key?'admin-password':'key'));
+el('check-all-accounts').addEventListener('click',checkDashboardAccounts);
+el('verify-account-form').addEventListener('submit',verifyDashboardAccount);
+for(const id of ['verify-account-app','verify-account-model','verify-account-target'])el(id).addEventListener('change',()=>{
+  el('verify-account-confirm').checked=false;
+  updateAccountVerificationSelection();
+});
 el('enrollment-form').addEventListener('submit',event=>{
   event.preventDefault();
   if(el('enrollment-controls').disabled)return;

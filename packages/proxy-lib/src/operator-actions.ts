@@ -1,12 +1,14 @@
 import { accountRoutingCommands, dashboardRoutingCommand } from "./dashboard-account-routing.js";
 import { accountGateway, type AccountGateway } from "./account-gateway.js";
+import { HANDOFF_TEXT_LIMIT, HandoffError } from "./account-handoff.js";
+import { accountChecks } from "./operator-checks.js";
 import { ClientProfiles } from "./client-profiles.js";
 import { dirname } from "node:path";
 import { backupScheduleSettings } from "./backup-scheduler.js";
 import { backupDownloads } from "./backup-downloads.js";
 import { administratorPassword } from "./operator-password.js";
 import { diagnosticText } from "./error-diagnostics.js";
-import { activityQuery, CHAT_ENDPOINTS } from "./activity-schema.js";
+import { accountIdSchema, activityQuery, CHAT_ENDPOINTS } from "./activity-schema.js";
 import { alertSettings } from "./alert-store.js";
 import { notificationDestination } from "./notification-schema.js";
 import { historyDownloads } from "./history-export.js";
@@ -20,8 +22,21 @@ import { boundedBytes, requestSignal, createLogger, getAvailableModels, modelRou
 import type { HttpActivity } from "./http-activity.js";
 
 const historyLog = createLogger("operator-history");
+const routingKeyId = z.union([z.uuid(), z.literal("legacy")]);
+const handoffFields = {
+  keyId: routingKeyId,
+  model: z.string().min(1).max(100),
+  source: accountIdSchema,
+  destination: accountIdSchema,
+  sourceConversationId: z.string().min(1).max(256).refine(id => !/[\x00-\x1f\x7f]/.test(id)).optional(),
+  context: z.string().min(1).max(HANDOFF_TEXT_LIMIT),
+};
 const command = z.discriminatedUnion("action", [
   ...accountRoutingCommands,
+  z.strictObject({ action: z.literal("account-checks") }),
+  z.strictObject({ action: z.literal("account-model-verify"), keyId: routingKeyId, model: z.string().max(100), accountId: accountIdSchema.optional(), confirm: z.literal(true) }),
+  z.strictObject({ action: z.literal("account-handoff-preview"), ...handoffFields }),
+  z.strictObject({ action: z.literal("account-handoff-finish"), ...handoffFields, token: z.string().max(130), confirm: z.literal(true) }),
   z.strictObject({ action: z.literal("account-enrollment-status") }),
   z.strictObject({ action: z.literal("account-enrollment-start"), accountId: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).refine(id => !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) }),
   z.object({ action: z.enum(["conversation-recording-status", "conversation-recording-stop", "conversation-recording-export", "conversation-recording-replay"]) }).strict(),
@@ -71,7 +86,8 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     const maxBytes = gateway && access.allows(req) ? 256 * 1024 : 4096;
     const bytes = await boundedBytes(new Response(req.body, { headers: req.headers.has("content-length") ? { "content-length": req.headers.get("content-length")! } : undefined }), maxBytes, requestSignal(req.signal, 10_000));
     value = command.parse(JSON.parse(bytes.toString("utf8")));
-    if (bytes.length > 4096 && value.action !== "account-routing-preview" && value.action !== "account-routing-apply" && value.action !== "account-routing-quick-apply") throw new Error();
+    if (bytes.length > 4096 && value.action !== "account-routing-preview" && value.action !== "account-routing-apply" &&
+      value.action !== "account-routing-quick-apply" && value.action !== "account-handoff-preview" && value.action !== "account-handoff-finish") throw new Error();
   } catch { return Response.json({ error: { message: "Invalid operator command or request exceeds its size limit." } }, { status: 400, headers: { ...headers, Connection: "close" } }); }
   try {
     if (value.action === "admin-status") return Response.json({ configured: access.password.configured() }, { headers });
@@ -81,6 +97,26 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
       return result ? Response.json(result, { headers }) : Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
     }
     if (!access.allows(req)) return Response.json({ error: { message: "Management is locked. Sign in with the administrator password, or use a host grant for first-time setup/recovery." } }, { status: 403, headers });
+    if (value.action === "account-checks" || value.action === "account-model-verify" ||
+      value.action === "account-handoff-preview" || value.action === "account-handoff-finish") {
+      if (!gateway) return Response.json({ error: { message: "The account gateway is unavailable." } }, { status: 409, headers });
+      if (value.action === "account-checks") return Response.json(accountChecks(gateway), { headers });
+      const application = gateway.authorize(req.headers);
+      if (application instanceof Response) return application;
+      if (value.action === "account-model-verify") {
+        try { return Response.json(await gateway.verifyModel(req, value, activity), { headers }); }
+        catch { return Response.json({ error: { message: "Verify a registered model for an active application with eligible accounts. Wait for any verification already running." } }, { status: 409, headers }); }
+      }
+      try {
+        const result = value.action === "account-handoff-preview"
+          ? gateway.previewHandoff(application, value)
+          : gateway.finishHandoff(application, value, value.token);
+        return Response.json(result, { headers });
+      } catch (error) {
+        const message = error instanceof HandoffError ? error.message : "The handoff could not be reserved. Refresh the route and preview again.";
+        return Response.json({ error: { message } }, { status: 409, headers });
+      }
+    }
     if (value.action === "account-enrollment-start" || value.action === "account-enrollment-status") {
       if (!gateway) return Response.json({ state: "unavailable" }, { headers });
       const application = gateway.authorize(req.headers);

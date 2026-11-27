@@ -25,6 +25,7 @@ function lockOperator(message='Management locked. Application access is unchange
   resetConversationRecording();
   if(dashboardGateway)clearGatewayOperatorView();
   accountRoutingAccess(false);resetDashboardEnrollment();
+  if(typeof resetAccountHandoff==='function')resetAccountHandoff(true);
   modelRouteAccess(false);
   maintenanceAccess(false);operatorLoginGeneration++;for(const id of ['admin-password','admin-new-password','admin-confirm-password'])el(id).value='';el('admin-settings').disabled=true;el('admin-revoke-confirm').checked=false;
   backupScheduleAccess(false);backupManifest=null;el('backup-manifest').disabled=true;operatorToken='';notificationAccess(false);alertAccess(false);operatorExpiry=0;clearTimeout(operatorTimer);operatorTimer=null;el('operator-token').value='';
@@ -35,7 +36,9 @@ function operatorHeaders(token){
 }
 async function operatorCommand(command){
   if(!operatorToken||Date.now()>=operatorExpiry){lockOperator('Operator access expired. Sign in again.');throw Error('Management is locked.')}
-  const grant=operatorToken;const response=await fetch('/v1/proxy/operator',{method:'POST',headers:operatorHeaders(grant),body:JSON.stringify(command),cache:'no-store',signal:AbortSignal.timeout(command.action==='backup-create'||command.action==='backup-verify'||command.action==='backup-download'?120000:35000)});
+  const timeout=command.action==='account-model-verify'?125000
+    :['backup-create','backup-verify','backup-download'].includes(command.action)?120000:35000;
+  const grant=operatorToken;const response=await fetch('/v1/proxy/operator',{method:'POST',headers:operatorHeaders(grant),body:JSON.stringify(command),cache:'no-store',signal:AbortSignal.timeout(timeout)});
   const result=await response.json();if(grant!==operatorToken)throw Error('Management was locked while the operation was running.');if(!response.ok){if(response.status===403)lockOperator();throw Error(result.error?.message||'Operator command failed (HTTP '+response.status+').')}return result;
 }
 function renderService(s){if(!s)return;el('service-drain').textContent=s.phase==='running'?(s.message||''):s.phase+': '+s.message;if(s.startup)el('service-state').textContent=s.startup.supported?(s.startup.installed?'User startup: '+(s.startup.enabled?'enabled':'disabled')+' · '+s.startup.state:'User startup: not installed'):'Startup controls support Windows sign-in tasks and Linux user systemd units.'}

@@ -7,6 +7,7 @@ export {
   loadSecrets,
   authenticationStatus,
   authenticationAccountKey,
+  authenticationTenantEvidence,
   cachedMigrationAccount,
   BoundAccountError,
   enrollAuthenticationAccount,

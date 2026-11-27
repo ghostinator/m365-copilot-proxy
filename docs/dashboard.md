@@ -350,7 +350,10 @@ selection, next-attempt status and paged run history. It is disabled by default.
 ## Multi-account view
 
 When account gateway mode is enabled, operators can manage enrolled account
-routes under **Settings → Account routing** and inspect per-account usage in
-**Models → Serving account**. Historical requests without a verified account
-appear as **Legacy / unassigned**. Application-key status is scoped to the
-authenticated key. See [dashboard operations](dashboard-operations.md#account-routing-in-opt-in-gateway-mode).
+routes under **Accounts → Account routing** and inspect per-account usage in
+**Models → Serving account**. **Check all accounts** reports local account
+health and configured route coverage. Operators can verify a selected model,
+rotate new conversations for an application, and prepare a same-tenant
+continuation using reviewed context. Historical requests without a verified
+account appear as **Legacy / unassigned**. See
+[dashboard operations](dashboard-operations.md#account-routing-in-opt-in-gateway-mode).

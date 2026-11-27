@@ -16,10 +16,20 @@ export interface AffinityInput {
   fresh: boolean;
   hasPriorTurns: boolean;
   lastAssistantDepth: number;
+  requestedModel?: string;
+  reviewedText?: string;
+}
+
+function reviewedUserText(messages: Body["messages"]): string | undefined {
+  const turns = messages.filter(message => message.role !== "system");
+  if (turns.length !== 1 || turns[0].role !== "user") return;
+  const content = turns[0].content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content) && content.every(part => part.type === "text")) return content.map(part => part.text).join("");
 }
 
 export function makeAffinityInput(
-  keyId: string, body: Pick<Body, "messages" | "tools" | "tool_choice">,
+  keyId: string, body: Pick<Body, "messages" | "tools" | "tool_choice"> & { model?: string },
   conversationId?: string, fresh = false,
 ): AffinityInput {
   let lastAssistantDepth = 0;
@@ -34,6 +44,8 @@ export function makeAffinityInput(
     fresh,
     hasPriorTurns: body.messages.some(m => m.role === "assistant" || m.role === "tool"),
     lastAssistantDepth,
+    requestedModel: body.model,
+    reviewedText: conversationId?.startsWith("handoff-") ? reviewedUserText(body.messages) : undefined,
   };
 }
 
@@ -109,6 +121,11 @@ export class AffinityStore {
           touched INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS assignments_explicit ON assignments(key_id, explicit_id);
+        CREATE TABLE IF NOT EXISTS reviewed_openers (
+          assignment_id TEXT PRIMARY KEY REFERENCES assignments(id) ON DELETE CASCADE,
+          model TEXT NOT NULL,
+          text_digest TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS assignments_touched ON assignments(touched);
         CREATE INDEX IF NOT EXISTS assignments_initial ON assignments(key_id, initial_request);
         CREATE TABLE IF NOT EXISTS retired_ids (
@@ -164,9 +181,16 @@ export class AffinityStore {
     return this.match(input, this.fingerprints(input), now);
   }
 
-  reserve(input: AffinityInput, accountId: string, options: { allowUnboundContinuation?: boolean } = {}): Assignment {
+  accountForConversation(keyId: string, conversationId: string): string | undefined {
+    const rows = this.db.prepare("SELECT account_id FROM assignments WHERE key_id = ? AND explicit_id = ? AND touched >= ? LIMIT 2")
+      .all(keyId, this.digest(["id", keyId, conversationId]), this.now() - IDLE_MS);
+    return rows.length === 1 ? String(rows[0].account_id) : undefined;
+  }
+
+  reserve(input: AffinityInput, accountId: string, options: { allowUnboundContinuation?: boolean; reviewedModel?: string; onCreated?: () => void } = {}): Assignment {
     const fingerprints = this.fingerprints(input);
-    return this.transaction(() => {
+    let created = false;
+    const reserved = this.transaction(() => {
       const now = this.now();
       this.expire(now);
       const match = this.match(input, fingerprints, now);
@@ -179,6 +203,7 @@ export class AffinityStore {
         this.db.prepare("UPDATE assignments SET touched = ?, explicit_id = COALESCE(explicit_id, ?) WHERE id = ?")
           .run(now, fingerprints.explicitId, assignment.id);
       } else {
+        created = true;
         this.db.prepare(`
           INSERT INTO assignments (id, key_id, account_id, explicit_id, initial_request, touched, shared_initial)
           VALUES (?, ?, ?, ?, ?, ?, EXISTS (
@@ -189,6 +214,10 @@ export class AffinityStore {
           ))
         `).run(assignment.id, input.keyId, accountId, fingerprints.explicitId, fingerprints.request, now,
           input.keyId, fingerprints.request, accountId, input.keyId, fingerprints.request, accountId);
+        if (options.reviewedModel && input.reviewedText !== undefined) {
+          this.db.prepare("INSERT INTO reviewed_openers VALUES (?, ?, ?)")
+            .run(assignment.id, options.reviewedModel, this.digest(["reviewed-opener", input.reviewedText]));
+        }
         this.db.prepare(`
           UPDATE assignments SET shared_initial = 1
           WHERE key_id = ? AND initial_request = ? AND account_id <> ?
@@ -205,6 +234,8 @@ export class AffinityStore {
       this.trimAnchors(assignment.id);
       return assignment;
     });
+    if (created) options.onCreated?.();
+    return reserved;
   }
 
   acknowledge(assignmentId: string, requestFingerprint: string, assistantFingerprint: string): void {
@@ -227,7 +258,10 @@ export class AffinityStore {
     const { explicitId, request, scope, prefixes } = fingerprints;
     const cutoff = now - IDLE_MS;
     const explicit = explicitId === null ? [] : this.db.prepare(`
-      SELECT id, account_id AS accountId, initial_request AS initialRequest FROM assignments
+      SELECT id, account_id AS accountId, initial_request AS initialRequest,
+        (SELECT model FROM reviewed_openers WHERE assignment_id = id) AS reviewedModel,
+        (SELECT text_digest FROM reviewed_openers WHERE assignment_id = id) AS reviewedText
+      FROM assignments
       WHERE key_id = ? AND explicit_id = ? AND touched >= ? LIMIT 2
     `).all(input.keyId, explicitId, cutoff);
     const retired = explicitId !== null && this.db.prepare(`
@@ -235,6 +269,9 @@ export class AffinityStore {
     `).get(input.keyId, explicitId);
     if (retired || explicit.length > 1) return { kind: "ambiguous" };
     if (input.fresh && (explicitId === null || explicit.length || input.hasPriorTurns)) return { kind: "ambiguous" };
+    if (explicit[0]?.reviewedModel && !input.hasPriorTurns &&
+      (input.reviewedText === undefined || explicit[0].reviewedText !== this.digest(["reviewed-opener", input.reviewedText])
+        || explicit[0].reviewedModel !== input.requestedModel)) return { kind: "ambiguous" };
 
     // Use pending prefixes only to reject fresh starts that extend a dispatched request.
     // An ordinary continuation must prove ownership through the latest assistant reply.
@@ -248,7 +285,8 @@ export class AffinityStore {
         UNION
         SELECT assignment_id FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ? AND depth >= ?
       )
-      SELECT id, account_id AS accountId, initial_request AS initialRequest, shared_initial AS sharedInitial
+      SELECT id, account_id AS accountId, initial_request AS initialRequest, shared_initial AS sharedInitial,
+        (SELECT model FROM reviewed_openers WHERE assignment_id = id) AS reviewedModel
       FROM evidence JOIN assignments ON id = assignment_id WHERE touched >= ?
       ORDER BY (initial_request <> ?) DESC LIMIT 2
     `).all(prefixes, input.keyId, request, scope, request, Number(input.fresh), scope, input.lastAssistantDepth, cutoff, request);
@@ -264,6 +302,8 @@ export class AffinityStore {
     }
     if (byId && !byHistory && input.hasPriorTurns) return { kind: "ambiguous" };
     const row = byId ?? byHistory;
+    if (row?.reviewedModel && !input.hasPriorTurns &&
+      (byId?.id !== row.id || row.reviewedModel !== input.requestedModel)) return { kind: "ambiguous" };
     if (!input.hasPriorTurns && this.db.prepare(`
       SELECT 1 FROM json_each(?) JOIN anchors ON request = value
       JOIN assignments ON assignments.id = assignment_id

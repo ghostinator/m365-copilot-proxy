@@ -37,7 +37,7 @@ function fixture() {
       completion: Promise.resolve({ status: 200, model: request.body.model!, upstreamAttempts: 1, upstreamFailures: 0, assistantFingerprint: messageDigest(assistant) }),
     };
   });
-  const workers = { run, status: (id: string) => states.get(id)!, start: async (id: string) => states.get(id)!, close: vi.fn(async () => {}) };
+  const workers = { run, status: (id: string) => states.get(id)!, start: async (id: string) => states.get(id)!, close: vi.fn(async () => {}), sameTenant: vi.fn(() => true) };
   const affinity = new AffinityStore(directory);
   const gateway = new AccountGateway({ keys, routing, affinity, workers });
   const app = createApp({}, gateway);
@@ -82,6 +82,73 @@ function streamReply(calls: { chunk: boolean; cancel: boolean }) {
 }
 
 describe("account gateway", () => {
+  it("verifies a selected account and stops an ordered sweep at a credit wall", async () => {
+    const { gateway, run, key } = fixture();
+    const req = new Request("http://localhost/v1/proxy/operator", { headers: { Authorization: "Bearer " + key.token } });
+    const first = await gateway.verifyModel(req, { keyId: key.id, model: MODEL, accountId: "b" });
+    expect(first.results).toMatchObject([{ accountId: "b", status: "verified" }]);
+    expect(run.mock.calls[0]?.[1]).toMatchObject({ keyId: key.id, verification: true });
+    run.mockClear();
+    run.mockResolvedValueOnce({
+      status: 429, headers: new Headers(), body: new Response("{}").body!,
+      completion: Promise.resolve({ status: 429, model: MODEL, upstreamAttempts: 1, upstreamFailures: 1 }),
+    });
+    const sweep = await gateway.verifyModel(req, { keyId: key.id, model: MODEL });
+    expect(sweep).toMatchObject({ results: [{ accountId: "a", status: "throttled" }], stopped: true });
+    expect(run.mock.calls.map(call => call[0])).toEqual(["a"]);
+  });
+
+  it.each(endpointCases)("preserves the source and continues reviewed text through %s", async (path) => {
+    const { gateway, send, run, key } = fixture();
+    const sourceHeaders = { "X-Conversation-Id": "source", "X-M365-New-Conversation": "1" };
+    expect((await send(chat, opener, sourceHeaders)).status).toBe(200);
+    const application = { id: key.id, label: key.label };
+    const input = { keyId: key.id, model: MODEL, source: "a", destination: "b", sourceConversationId: "source", context: "Reviewed synthetic context." };
+    const preview = gateway.previewHandoff(application, input);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(() => gateway.finishHandoff(application, { ...input, context: "changed" }, preview.token)).toThrow();
+    const continuation = gateway.finishHandoff(application, input, preview.token);
+    expect(() => gateway.finishHandoff(application, input, preview.token)).toThrow();
+    const headers = continuation.headers;
+    const body = path === "/v1/responses"
+      ? { model: MODEL, instructions: "Client system instructions", input: [{ role: "user", content: [{ type: "input_text", text: continuation.text }] }] }
+      : path === "/v1/messages" ? { model: MODEL, max_tokens: 200, system: "Client system instructions", messages: [{ role: "user", content: [{ type: "text", text: continuation.text }] }] }
+      : { model: MODEL, messages: [{ role: "user", content: continuation.text }] };
+    expect((await send(path, body, headers)).status).toBe(200);
+    expect((await send(chat, opener, { "X-Conversation-Id": "source" })).status).toBe(200);
+    expect(run.mock.calls.map(call => call[0])).toEqual(["a", "b", "a"]);
+    const submitted = run.mock.calls[1]?.[1].body.messages;
+    expect(submitted?.some(message => message.role === "tool" || message.role === "assistant")).toBe(false);
+    expect(submitted?.find(message => message.role === "user")?.content)
+      .toEqual(path === chat ? continuation.text : [{ type: "text", text: continuation.text }]);
+  });
+
+  it("rejects a changed tenant or unavailable destination between handoff preview and reservation", () => {
+    const { gateway, key, workers, states, run } = fixture();
+    const application = { id: key.id, label: key.label };
+    const input = { keyId: key.id, model: MODEL, source: "a", destination: "b", context: "Reviewed synthetic context." };
+    const preview = gateway.previewHandoff(application, input);
+    workers.sameTenant.mockReturnValue(false);
+    expect(() => gateway.finishHandoff(application, input, preview.token)).toThrow(/tenant/i);
+    workers.sameTenant.mockReturnValue(true);
+    states.set("b", { state: "ready", exhaustedUntilByModel: { [MODEL]: null } });
+    expect(() => gateway.finishHandoff(application, input, preview.token)).toThrow(/exhausted/i);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("rotates new conversations and leaves explicit retries on their original account", async () => {
+    const { gateway, routing, policy, send, run } = fixture();
+    policy.keys[0].strategy = "rotate";
+    gateway.applyRouting(routing.read().revision, policy);
+    const headers = { "X-Conversation-Id": "first" };
+    expect((await send(chat, opener, { ...headers, "X-M365-New-Conversation": "1" })).status).toBe(200);
+    expect((await send(chat, opener, headers)).status).toBe(200);
+    expect((await send(chat, { messages: [{ role: "user", content: "second" }] })).status).toBe(200);
+    expect((await send(chat, { messages: [{ role: "user", content: "third" }] })).status).toBe(200);
+    expect(run.mock.calls.map(call => call[0])).toEqual(["a", "a", "b", "a"]);
+    expect(gateway.recentAccountAssignments().map(row => row.accountId)).toEqual(["a", "b", "a"]);
+  });
+
   it("starts the newly enabled account after policy apply without waiting for a chat", () => {
     const { gateway, policy, routing, states, workers, run } = fixture();
     policy.accounts[1].enabled = false;

@@ -8,10 +8,11 @@ export const accountRoutingHtml = '<section id="account-routing" hidden><h2>Acco
   '<label id="routing-rule-label">Select rule<select id="routing-rule"></select></label>' +
   '<fieldset id="routing-model-options"><legend>Allowed models</legend><div id="routing-models"></div>' +
   '<label>Default model<select id="routing-default-model"></select></label></fieldset>' +
+  '<label id="routing-strategy-label" hidden>New conversations<select id="routing-strategy"><option value="priority">Priority and fallback</option><option value="rotate">Rotate new conversations</option></select></label>' +
   '<label>Account routing<select id="routing-mode"><option value="deny">Deny</option><option value="ordered">Ordered accounts</option><option value="default">Use gateway default</option></select></label>' +
   '<label>Account order<select id="routing-order" size="4"></select></label>' +
   '<button type="button" id="routing-up">Move up</button><button type="button" id="routing-down">Move down</button><button type="button" id="routing-remove">Remove</button>' +
-  '<label>Eligible account<select id="routing-add-choice"></select></label><button type="button" id="routing-add">Add to priority list</button></fieldset>' +
+  '<label>Eligible account<select id="routing-add-choice"></select></label><button type="button" id="routing-add">Add to account order</button></fieldset>' +
   '<button type="button" id="routing-preview" disabled>Preview changes</button><button type="button" id="routing-apply" disabled>Apply preview</button>' +
   '<pre id="routing-diff" hidden></pre><p id="routing-status" role="status"></p></section>';
 
@@ -22,6 +23,7 @@ function clearRoutingPreview(){routingPreview=null;el('routing-diff').hidden=tru
 function accountRoutingAccess(enabled){
   routingState=routingDraft=null;clearRoutingPreview();el('account-routing').hidden=!enabled;el('routing-editor').disabled=true;
   el('routing-preview').disabled=true;el('routing-label').value='';el('routing-enabled').checked=false;el('routing-readiness').textContent='';
+  el('routing-strategy-label').hidden=true;el('routing-strategy').value='priority';
   el('routing-status').textContent='';for(const id of ['routing-rule','routing-models','routing-default-model','routing-account','routing-order','routing-add-choice','model-account'])el(id).replaceChildren();
   el('model-account-label').hidden=true;
 }
@@ -54,6 +56,8 @@ function routingRuleEditor(resetSelect=true){
   el('routing-mode').replaceChildren(new Option('Deny','deny'),new Option('Ordered accounts','ordered'),...(kind==='keys'?[new Option('Use gateway default','default')]:[]));
   el('routing-mode').value=Array.isArray(rule?.accounts)?'ordered':rule?.accounts||'deny';
   el('routing-model-options').hidden=kind!=='keys';
+  el('routing-strategy-label').hidden=kind!=='keys';
+  el('routing-strategy').disabled=!id;el('routing-strategy').value=rule?.strategy||'priority';
   const models=kind==='keys'&&Array.isArray(rule?.models)?rule.models:[];
   el('routing-models').replaceChildren(...(kind==='keys'&&id?routingState.models.map(model=>{
     const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.value=model;input.checked=models.includes(model);
@@ -79,7 +83,8 @@ function storeRoutingRule(order){
     const rule=kind==='keys'?{keyId:id,accounts}:{modelId:id,accounts};
     if(kind==='keys'){
       const models=[...el('routing-models').querySelectorAll('input:checked')].map(input=>input.value);
-      const defaultModel=el('routing-default-model').value;
+      const defaultModel=el('routing-default-model').value, strategy=el('routing-strategy').value;
+      if(strategy==='rotate'||routingDraft.keys[index]?.strategy==='priority')rule.strategy=strategy;
       rule.models=models.length?models:'deny';if(models.includes(defaultModel))rule.defaultModel=defaultModel;
       routingOptions('routing-default-model',[['','Use proxy default'],...models.map(model=>[model,model])],rule.defaultModel||'');
     }
@@ -104,6 +109,7 @@ async function loadAccountRouting(){
     dashboardGateway=true;el('legacy-application-profiles').hidden=true;el('profile-controls').disabled=true;
     routingState=result;routingDraft=structuredClone(result.policy);
     renderEnrollmentRouting(result);
+    if(typeof renderAccountHandoff==='function')renderAccountHandoff(result);
     el('key-allow-keyless').disabled=true;el('key-require').disabled=true;
     routingOptions('routing-account',result.accounts.map(account=>[account.id,account.label]));routingAccountEditor();
     routingRuleEditor();el('routing-editor').disabled=false;el('routing-preview').disabled=false;
@@ -124,7 +130,7 @@ async function previewOrApplyRouting(apply=false){
     for(const section of ['accounts','keys','models'])for(const row of result.policy[section]){
       const id=row.id||row.keyId||row.modelId;if(!state.policy[section].some(old=>(old.id||old.keyId||old.modelId)===id&&JSON.stringify(old)===JSON.stringify(row))){
         if(section==='accounts')changes.push(row.label+' · '+(row.enabled?'enabled':'disabled'));
-        if(section==='keys')changes.push((state.keys.find(key=>key.id===id)?.label||id)+' · models '+row.models+' · accounts '+(Array.isArray(row.accounts)?row.accounts.map(routingLabel).join(' → '):row.accounts)+' · default '+(row.defaultModel||'proxy default'));
+        if(section==='keys')changes.push((state.keys.find(key=>key.id===id)?.label||id)+' · models '+row.models+' · accounts '+(Array.isArray(row.accounts)?row.accounts.map(routingLabel).join(' → '):row.accounts)+' · default '+(row.defaultModel||'proxy default')+' · '+(row.strategy==='rotate'?'Rotate new conversations':'Priority and fallback'));
         if(section==='models')changes.push(row.modelId+' · accounts '+(Array.isArray(row.accounts)?row.accounts.map(routingLabel).join(' → '):row.accounts));
       }
     }
@@ -139,7 +145,7 @@ el('routing-account').addEventListener('change',routingAccountEditor);
 for(const id of ['routing-enabled','routing-label'])el(id).addEventListener('change',routingChangeAccount);
 el('routing-kind').addEventListener('change',()=>routingRuleEditor());
 el('routing-rule').addEventListener('change',()=>routingRuleEditor(false));
-for(const id of ['routing-mode','routing-default-model'])el(id).addEventListener('change',()=>{const order=[...el('routing-order').options].map(option=>option.value);storeRoutingRule(order);renderRoutingOrder(order)});
+for(const id of ['routing-mode','routing-default-model','routing-strategy'])el(id).addEventListener('change',()=>{const order=[...el('routing-order').options].map(option=>option.value);storeRoutingRule(order);renderRoutingOrder(order)});
 for(const action of ['up','down','add','remove'])el('routing-'+action).addEventListener('click',()=>changeRoutingOrder(action));
 el('routing-preview').addEventListener('click',()=>previewOrApplyRouting());
 el('routing-apply').addEventListener('click',()=>previewOrApplyRouting(true));

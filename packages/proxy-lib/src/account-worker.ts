@@ -19,6 +19,7 @@ export interface WorkerRequest {
   requestId: string;
   keyId: string;
   assignmentId: string;
+  verification?: boolean;
   body: z.input<typeof ChatCompletionRequest>;
 }
 
@@ -128,10 +129,13 @@ type Pending = {
 };
 type Worker = {
   availability: WorkerAvailability;
+  registryMismatch?: boolean;
+  tenantEvidence?: TenantEvidence & { binding: string };
   active?: Launch;
   attempts: number;
   retry?: ReturnType<typeof setTimeout>;
 };
+type TenantEvidence = { fingerprint: string; expiresAt: number };
 type Launch = {
   child: ChildProcess;
   nonce: string;
@@ -194,16 +198,44 @@ export class AccountWorkerClient {
       return structuredClone(worker?.availability ?? { state: "unavailable" });
     }
     if (!this.matchesBinding(accountId, launch.binding)) {
+      worker.tenantEvidence = undefined;
       worker.availability = { state: "sign-in-required" };
       launch.intentional = true;
       launch.child.kill();
     }
     if (worker.availability.state === "ready" && (this.options.modelFingerprint ?? accountModelFingerprint)() !== launch.fingerprint) {
       worker.availability = { state: "unavailable" };
+      worker.registryMismatch = true;
       launch.stale = true;
       if (!launch.pending.size) launch.child.kill();
     }
     return structuredClone(worker.availability);
+  }
+
+  localStatus(accountId: string): { starting: boolean; registry: "match" | "mismatch" | "unknown" } {
+    const worker = this.workers.get(accountId);
+    const launch = worker?.active;
+    if (this.closing || !worker) return { starting: false, registry: "unknown" };
+    return {
+      starting: !!launch && !launch.stale && !launch.intentional && worker.availability.state === "unavailable",
+      registry: worker.availability.state === "ready" ? "match" : worker.registryMismatch ? "mismatch" : "unknown",
+    };
+  }
+
+  sameTenant(source: string, destination: string): boolean {
+    if (this.closing) return false;
+    const worker = this.workers.get(source);
+    const from = worker?.tenantEvidence;
+    if (!worker || !from) return false;
+    // A chat outage can leave the original account's verified tenant membership current.
+    if (worker.availability.state === "sign-in-required" || !this.matchesBinding(source, from.binding)) {
+      worker.tenantEvidence = undefined;
+      return false;
+    }
+    if (this.status(destination).state !== "ready") return false;
+    const to = this.workers.get(destination)?.tenantEvidence;
+    const now = Date.now();
+    return !!to && from.expiresAt > now && to.expiresAt > now && from.fingerprint === to.fingerprint;
   }
 
   async start(accountId: string): Promise<WorkerAvailability> {
@@ -225,9 +257,11 @@ export class AccountWorkerClient {
       binding = readAccountBinding(directory);
       if (binding !== this.options.accountBinding(accountId)) throw unavailable();
     } catch {
+      worker.tenantEvidence = undefined;
       return worker.availability = { state: "sign-in-required" };
     }
     if ([...this.workers.values()].some(other => other.active?.binding === binding)) {
+      worker.tenantEvidence = undefined;
       return worker.availability = { state: "sign-in-required" };
     }
     const fingerprint = (this.options.modelFingerprint ?? accountModelFingerprint)();
@@ -242,7 +276,7 @@ export class AccountWorkerClient {
     const child = fork(this.options.workerPath, [], forkOptions);
     const { promise: ready, resolve: resolveReady } = Promise.withResolvers<WorkerAvailability>();
     const { promise: exited, resolve: resolveExit } = Promise.withResolvers<void>();
-    const launch = { child, nonce: randomUUID(), binding, fingerprint, ready, resolveReady, exited, pending: new Map(), intentional: false, stale: false };
+    const launch: Launch = { child, nonce: randomUUID(), binding, fingerprint, ready, resolveReady, exited, pending: new Map(), intentional: false, stale: false };
     worker.active = launch;
     const runtime = worker;
     const startup = setTimeout(() => child.kill(), START_TIMEOUT);
@@ -271,6 +305,7 @@ export class AccountWorkerClient {
       if (runtime.active !== launch || frame?.version !== VERSION || frame.nonce !== launch.nonce) return;
       if (frame.type === "sign-in-required" || (frame.type === "ready" &&
         (frame.accountKey !== binding || !this.matchesBinding(accountId, binding)))) {
+        runtime.tenantEvidence = undefined;
         runtime.availability = { state: "sign-in-required" };
         launch.intentional = true;
         resolveReady(runtime.availability);
@@ -278,9 +313,22 @@ export class AccountWorkerClient {
         return;
       }
       if (launch.intentional) return;
+      if (frame.type === "ready" || (frame.type === "identity" && (runtime.availability.state === "ready" || launch.stale))) {
+        const evidence = frame.tenantEvidence;
+        runtime.tenantEvidence = frame.accountKey === binding && evidence
+          && typeof evidence.fingerprint === "string" && /^[0-9a-f]{64}$/.test(evidence.fingerprint)
+          && Number.isSafeInteger(evidence.expiresAt) && evidence.expiresAt <= 8_640_000_000_000_000
+          ? { binding, fingerprint: evidence.fingerprint, expiresAt: evidence.expiresAt } : undefined;
+      }
       if (frame.type === "ready" && runtime.availability.state !== "ready") {
-        if (frame.modelFingerprint !== fingerprint) { child.kill(); return; }
+        if (frame.modelFingerprint !== fingerprint) {
+          runtime.registryMismatch = true;
+          launch.stale = true;
+          child.kill();
+          return;
+        }
         clearTimeout(startup);
+        runtime.registryMismatch = false;
         runtime.availability = { state: "ready" };
         resolveReady(runtime.availability);
       } else if (frame.requestId) {
@@ -404,7 +452,9 @@ export class AccountWorkerClient {
       },
     });
     signal?.addEventListener("abort", cancel, { once: true });
-    this.send(launch, { type: "run", requestId, keyId, assignmentId, body });
+    this.send(launch, { type: "run", requestId, keyId, assignmentId, body,
+      ...(request.verification === true ? { verification: true } : {}),
+    });
     return reply;
   }
 
@@ -436,15 +486,17 @@ export interface WorkerTrace {
 export function runAccountWorker(deps: {
   authenticate(): Promise<unknown>;
   accountKey(): string | null;
+  tenantEvidence?(): TenantEvidence | null;
   authRequired(error?: unknown): boolean;
   modelFingerprint(): string;
-  handle(body: z.output<typeof ChatCompletionRequest>, request: Pick<WorkerRequest, "keyId" | "assignmentId">, signal: AbortSignal, trace: WorkerTrace): Promise<Response>;
+  handle(body: z.output<typeof ChatCompletionRequest>, request: Pick<WorkerRequest, "keyId" | "assignmentId" | "verification">, signal: AbortSignal, trace: WorkerTrace): Promise<Response>;
   close(): void;
 }): void {
   if (!process.connected || !process.send || !process.env.M365_BOUND_ACCOUNT_KEY) throw new Error("Account worker requires private IPC");
   const binding = process.env.M365_BOUND_ACCOUNT_KEY;
   let nonce: string | undefined;
   let modelFingerprint: string | undefined;
+  let reportedTenant: TenantEvidence | null | undefined;
   let ready = false;
   let closing = false;
   const requests = new Map<string, { cancellation: AbortController; acknowledged?: (sequence: number) => void }>();
@@ -486,7 +538,10 @@ export function runAccountWorker(deps: {
       } else {
         completion.model = parsed.data.model;
         invokedHandler = true;
-        response = await deps.handle(parsed.data, { keyId: frame.keyId, assignmentId: frame.assignmentId }, signal, {
+        response = await deps.handle(parsed.data, {
+          keyId: frame.keyId, assignmentId: frame.assignmentId,
+          ...(frame.verification === true ? { verification: true } : {}),
+        }, signal, {
           upstream(model) { completion.model = model; completion.upstreamAttempts++; },
           upstreamFailed() { completion.upstreamFailures++; },
           result(status) { traceStatus = status; },
@@ -541,6 +596,12 @@ export function runAccountWorker(deps: {
         delete completion.assistantFingerprint;
       } else if (traceStatus !== undefined) completion.status = traceStatus;
       requests.delete(requestId);
+      const accountKey = deps.accountKey();
+      const tenantEvidence = accountKey === binding ? deps.tenantEvidence?.() : null;
+      if (tenantEvidence?.fingerprint !== reportedTenant?.fingerprint || tenantEvidence?.expiresAt !== reportedTenant?.expiresAt) {
+        reportedTenant = tenantEvidence;
+        send({ type: "identity", accountKey, tenantEvidence });
+      }
       send({ type: "done", requestId, completion });
       if (deps.authRequired() && deps.accountKey() !== binding) send({ type: "sign-in-required" });
       if (closing) close();
@@ -562,7 +623,8 @@ export function runAccountWorker(deps: {
       if (closing) return;
       modelFingerprint = deps.modelFingerprint();
       ready = true;
-      send({ type: "ready", accountKey: binding, modelFingerprint });
+      reportedTenant = deps.tenantEvidence?.();
+      send({ type: "ready", accountKey: binding, modelFingerprint, tenantEvidence: reportedTenant });
       return;
     }
     if (nonce !== frame.nonce) return;

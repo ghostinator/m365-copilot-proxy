@@ -251,7 +251,7 @@ export function formatDeltaMessages(messages: ParsedMessage[], history: ParsedMe
 export async function handleChatCompletion(
   body: ChatBody,
   pool: SessionPool,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; allowModelFallback?: boolean } = {},
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; allowModelFallback?: boolean; maxUpstreamAttempts?: number } = {},
 ): Promise<Response> {
   const workerTrace = opts.workerTrace;
   // Clients (MCP bridges, Claude Code) put a JSON-Schema "$schema" URI on every tool; Ajv rejects 2020-12/2019-09/draft-04 and Copilot cannot compile it.
@@ -298,7 +298,7 @@ async function handleLocked(
   pool: SessionPool,
   conv: ConversationState,
   toolContracts: ReturnType<typeof compileToolContracts>,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; allowModelFallback?: boolean; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; workerTrace?: WorkerTrace; allowModelFallback?: boolean; maxUpstreamAttempts?: number; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
 ): Promise<Response> {
   body = structuredClone(body);
   const { session } = conv;
@@ -400,8 +400,9 @@ async function handleLocked(
   const created = Math.floor(Date.now() / 1000);
 
   // Buffer the full response, with a couple of quick retries on an empty reply.
-  const MAX_RETRIES = 2;
+  const MAX_RETRIES = opts.maxUpstreamAttempts === 1 ? 0 : 2;
   const SHORT_RETRY_DELAY_MS = 2_000;
+  let upstreamAttempts = 0;
 
   // Captured from the final attempt — surfaced through the OpenAI `usage` block
   // so clients can see M365's conversation-quota % (the closest proxy we have
@@ -453,6 +454,7 @@ async function handleLocked(
       let copilotStream;
       let attemptInFlight = false;
       function recordAttempt() {
+        upstreamAttempts++;
         opts.activity?.upstream(model);
         workerTrace?.upstream(model);
         attemptInFlight = true;
@@ -469,7 +471,12 @@ async function handleLocked(
         // sweep (F58), so a busy enough session runs it dry and then sits out a
         // throttle of about an hour. Every upstream turn passes here, the
         // forcing retries included; run() calls the same wait before its reconnect.
-        const waitForBudget = () => awaitTurnBudget({ signal: opts.signal, maxWaitMs: body.stream ? undefined : UNSTREAMED_BUDGET_WAIT_LIMIT_MS });
+        const waitForBudget = () => {
+          if (opts.maxUpstreamAttempts !== undefined && upstreamAttempts >= opts.maxUpstreamAttempts) {
+            throw new Error("The model verification reached its upstream attempt limit.");
+          }
+          return awaitTurnBudget({ signal: opts.signal, maxWaitMs: body.stream ? undefined : UNSTREAMED_BUDGET_WAIT_LIMIT_MS });
+        };
         await waitForBudget();
         // Only attach the tool-calling agent when the request actually has tools.
         // The agent overrides `tone` (forces GPT-5), so tool-less requests must

@@ -723,6 +723,12 @@ let inflightToken: Promise<string> | null = null;
 
 let authenticatedUntil = 0;
 let accountKey: string | null = null;
+let tenantEvidence: { fingerprint: string; expiresAt: number } | null = null;
+
+/** Internal worker evidence tied to the currently authenticated, enrolled account. */
+export function authenticationTenantEvidence(): typeof tenantEvidence {
+  return authenticatedUntil > Date.now() ? tenantEvidence : null;
+}
 /** Account-scoped local observations, without exposing tenant/user identifiers. */
 export function authenticationAccountKey(): string | null { return accountKey; }
 let authFailure = false;
@@ -731,10 +737,20 @@ export function authenticationStatus() {
 }
 
 function rememberAuthentication(token: string): string {
+  tenantEvidence = null;
   try {
     const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
     authenticatedUntil = claims.exp * 1000;
     accountKey = identityKey(claims.tid, claims.oid);
+    if (boundAccountKey !== undefined && accountKey === boundAccountKey
+      && typeof claims.tid === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(claims.tid)
+      && typeof claims.exp === "number" && Number.isSafeInteger(authenticatedUntil)
+      && authenticatedUntil <= 8_640_000_000_000_000) {
+      tenantEvidence = {
+        fingerprint: createHash("sha256").update(claims.tid.toLowerCase()).digest("hex"),
+        expiresAt: authenticatedUntil,
+      };
+    }
   }
   catch { authenticatedUntil = Date.now() + 60_000; accountKey = null; }
   if (boundAccountKey !== undefined && accountKey !== boundAccountKey) boundSignInRequired();

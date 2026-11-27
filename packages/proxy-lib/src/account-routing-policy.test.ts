@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AccountRoutingStore, assertModelsRetained, chooseAccount, legacyAccountFor, type RoutingPolicy, type WorkerAvailability } from "./account-routing-policy.js";
+import { AccountRotation, AccountRoutingStore, assertModelsRetained, chooseAccount, legacyAccountFor, type RoutingPolicy, type WorkerAvailability } from "./account-routing-policy.js";
 
 const keyId = "legacy";
 const model = "demo";
@@ -30,6 +30,96 @@ function withStore(test: (store: AccountRoutingStore, directory: string) => void
 }
 
 describe("account routing policy", () => {
+  it("persists a reviewed opt-in strategy and rejects unknown strategies", () => {
+    withStore((store, directory) => {
+      const config = policy();
+      const saved = store.save(store.read().revision, config);
+      expect(saved.policy.keys[0]?.strategy).toBeUndefined();
+      config.keys[0]!.strategy = "rotate";
+      const preview = store.preview(saved.revision, config);
+      const applied = store.save(saved.revision, preview);
+      const restarted = new AccountRoutingStore(directory, { getModelIds: () => [model] });
+      expect(restarted.read().policy.keys[0]?.strategy).toBe("rotate");
+      expect(() => store.preview(applied.revision, {
+        ...config, keys: [{ ...config.keys[0], strategy: "random" }],
+      })).toThrow();
+    });
+  });
+
+  it("rotates only after a new assignment and keeps pinned requests on their accounts", () => {
+    const config = policy();
+    const rotation = new AccountRotation();
+    const rotatingRequest = { ...request, rotation };
+    rotation.recordAssignment(config, keyId, model, "A");
+    expect(chooseAccount(config, rotatingRequest, workers)).toEqual({ accountId: "A" });
+    config.keys[0]!.strategy = "rotate";
+    expect(chooseAccount(config, rotatingRequest, workers)).toEqual({ accountId: "A" });
+    expect(chooseAccount(config, rotatingRequest, workers)).toEqual({ accountId: "A" });
+    rotation.recordAssignment(config, keyId, model, "A");
+    expect(chooseAccount(config, { ...rotatingRequest, pinnedAccountId: "A" }, workers)).toEqual({ accountId: "A" });
+    expect(chooseAccount(config, rotatingRequest, workers)).toEqual({ accountId: "B" });
+    rotation.recordAssignment(config, keyId, model, "B");
+    expect(chooseAccount(config, rotatingRequest, workers)).toEqual({ accountId: "A" });
+  });
+
+  it("preserves configured position while workers start or allowances are exhausted", () => {
+    const config = policy();
+    config.keys[0]!.strategy = "rotate";
+    config.accounts.push({ id: "C", label: "Gamma", enabled: true, identityRef: "c".repeat(64) });
+    config.keys[0]!.accounts = ["A", "B", "C"];
+    const rotation = new AccountRotation();
+    const rotatingRequest = { ...request, rotation };
+    const availability = new Map(workers);
+    availability.set("C", ready);
+    availability.set("A", { state: "unavailable" });
+    availability.set("B", { state: "unavailable" });
+    expect(chooseAccount(config, rotatingRequest, availability)).toMatchObject({ status: 503 });
+
+    config.keys[0]!.accounts = ["A", "B"];
+    config.models[0]!.accounts = ["A", "B", "C"];
+    expect(chooseAccount(config, rotatingRequest, availability)).toMatchObject({ status: 503 });
+
+    config.keys[0]!.accounts = ["A", "B", "C"];
+    expect(chooseAccount(config, rotatingRequest, availability)).toEqual({ accountId: "C" });
+    availability.set("A", ready);
+    rotation.recordAssignment(config, keyId, model, "A");
+    availability.set("B", { state: "unavailable" });
+    availability.set("C", { state: "ready", exhaustedUntilByModel: { [model]: null } });
+    expect(chooseAccount(config, rotatingRequest, availability)).toEqual({ accountId: "A" });
+    availability.set("C", ready);
+    expect(chooseAccount(config, rotatingRequest, availability)).toEqual({ accountId: "C" });
+    rotation.recordAssignment(config, keyId, model, "C");
+    availability.set("B", ready);
+    expect(chooseAccount(config, rotatingRequest, availability)).toEqual({ accountId: "A" });
+
+    rotation.recordAssignment(config, keyId, model, "A");
+    config.accounts[1]!.enabled = false;
+    expect(chooseAccount(config, rotatingRequest, availability)).toEqual({ accountId: "C" });
+    config.accounts[1]!.enabled = true;
+    expect(chooseAccount(config, rotatingRequest, availability)).toEqual({ accountId: "B" });
+  });
+
+  it("scopes cursors to the application and requested model and resets after order changes or restart", () => {
+    const config = policy();
+    config.keys[0]!.strategy = "rotate";
+    config.keys[0]!.models = [model, "other-model"];
+    const secondKey = "f6243bd7-4f8d-4646-8cab-255df06e52a6";
+    config.keys.push({ ...config.keys[0]!, keyId: secondKey });
+    config.models.push({ modelId: "other-model", accounts: ["A", "B"] });
+    const rotation = new AccountRotation();
+    rotation.recordAssignment(config, keyId, model, "A");
+    expect(chooseAccount(config, { ...request, rotation }, workers)).toEqual({ accountId: "B" });
+    expect(chooseAccount(config, { ...request, rotation, model: "other-model" }, workers)).toEqual({ accountId: "A" });
+    expect(chooseAccount(config, { ...request, rotation, keyId: secondKey }, workers)).toEqual({ accountId: "A" });
+    expect(chooseAccount(config, { ...request, rotation: new AccountRotation() }, workers)).toEqual({ accountId: "A" });
+
+    config.keys[0]!.accounts = ["B", "A"];
+    rotation.reconcile(config);
+    config.keys[0]!.accounts = ["A", "B"];
+    rotation.reconcile(config);
+    expect(chooseAccount(config, { ...request, rotation }, workers)).toEqual({ accountId: "A" });
+  });
+
   it("uses explicit key order first and model order for the inherited gateway account list", () => {
     const config = policy();
     expect(chooseAccount(config, request, workers)).toEqual({ accountId: "A" });

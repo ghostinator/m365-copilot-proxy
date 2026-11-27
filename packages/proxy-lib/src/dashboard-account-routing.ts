@@ -51,7 +51,7 @@ export function gatewayDashboardScope(req: Request, gateway: AccountGateway, pee
 }
 
 export function gatewayModelCheckUnavailable(): Response {
-  return Response.json({ error: { type: "model_check_unavailable", message: "Active model checks are unavailable in account gateway mode. Use the operator account usage and readiness views." } }, { status: 409, headers: { "Cache-Control": "no-store" } });
+  return Response.json({ error: { type: "model_check_unavailable", message: "In account gateway mode, use Accounts → Verify a model and select an application and account." } }, { status: 409, headers: { "Cache-Control": "no-store" } });
 }
 
 export function accountDashboardSources(activity: HttpActivity, query: Partial<ActivityQuery>, scope: DashboardScope) {

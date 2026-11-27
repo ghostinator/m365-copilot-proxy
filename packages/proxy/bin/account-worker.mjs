@@ -16,6 +16,7 @@ if (process.argv.length === 3 && process.argv[2] === "--enroll" && !process.conn
   runtime.runAccountWorker({
     authenticate: runtime.getToken,
     accountKey: runtime.authenticationAccountKey,
+    tenantEvidence: runtime.authenticationTenantEvidence,
     authRequired: error => error === undefined
       ? runtime.authenticationStatus().status === "auth_required"
       : error instanceof runtime.BoundAccountError,
@@ -26,6 +27,7 @@ if (process.argv.length === 3 && process.argv[2] === "--enroll" && !process.conn
       signal,
       workerTrace,
       allowModelFallback: false,
+      maxUpstreamAttempts: request.verification ? 1 : undefined,
     }),
     close: () => pool.close(),
   });

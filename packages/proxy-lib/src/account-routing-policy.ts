@@ -26,6 +26,7 @@ const policySchema = z.strictObject({
     models: z.union([modelList, z.literal("deny")]),
     accounts: z.union([accountList, z.literal("default"), z.literal("deny")]),
     defaultModel: modelId.optional(),
+    strategy: z.enum(["priority", "rotate"]).optional(),
   })),
   models: z.array(z.strictObject({ modelId, accounts: z.union([accountList, z.literal("deny")]) })),
   migration: z.strictObject({ originalAccountId: accountId, keyIds: z.array(keyId).refine(unique) }).optional(),
@@ -34,7 +35,7 @@ const storedSchema = policySchema.extend({ revision: z.uuid() });
 
 export type RoutingPolicy = z.infer<typeof policySchema>;
 type RoutingSnapshot = { revision: string; policy: RoutingPolicy };
-type RoutingRequest = { keyId: string; model: string; pinnedAccountId?: string };
+type RoutingRequest = { keyId: string; model: string; pinnedAccountId?: string; rotation?: AccountRotation };
 
 export type WorkerAvailability = {
   state: "ready" | "unavailable" | "sign-in-required" | "disabled";
@@ -55,13 +56,51 @@ export function permittedAccounts(policy: RoutingPolicy, keyId: string, model: s
   return key.accounts === "default" && Array.isArray(defaults) ? eligible.filter(id => defaults.includes(id)) : [];
 }
 
+function rotates(policy: RoutingPolicy, keyId: string): boolean {
+  return policy.keys.find(rule => rule.keyId === keyId)?.strategy === "rotate";
+}
+
+/** Process-local cursor over the grant order, independent of worker health and quota. */
+export class AccountRotation {
+  private readonly cursors = new Map<string, { keyId: string; model: string; signature: string; next: number }>();
+
+  order(policy: RoutingPolicy, keyId: string, model: string): string[] {
+    const accounts = permittedAccounts(policy, keyId, model);
+    const route = JSON.stringify([keyId, model]);
+    const cursor = this.cursors.get(route);
+    if (!cursor) return accounts;
+    if (!rotates(policy, keyId) || cursor.signature !== JSON.stringify(accounts)) {
+      this.cursors.delete(route);
+      return accounts;
+    }
+    return [...accounts.slice(cursor.next), ...accounts.slice(0, cursor.next)];
+  }
+
+  /** Call after creating a durable assignment. Pinned requests never advance the cursor. */
+  recordAssignment(policy: RoutingPolicy, keyId: string, model: string, accountId: string): void {
+    if (!rotates(policy, keyId)) return;
+    const accounts = permittedAccounts(policy, keyId, model);
+    const index = accounts.indexOf(accountId);
+    if (index < 0) return;
+    this.cursors.set(JSON.stringify([keyId, model]), {
+      keyId, model, signature: JSON.stringify(accounts), next: (index + 1) % accounts.length,
+    });
+  }
+
+  reconcile(policy: RoutingPolicy): void {
+    for (const { keyId, model } of this.cursors.values()) this.order(policy, keyId, model);
+  }
+}
+
 export function chooseAccount(
   policy: RoutingPolicy,
-  { keyId, model, pinnedAccountId }: RoutingRequest,
+  { keyId, model, pinnedAccountId, rotation }: RoutingRequest,
   workers: ReadonlyMap<string, WorkerAvailability>,
   now = Date.now(),
 ): RoutingDecision {
-  const permitted = permittedAccounts(policy, keyId, model);
+  const permitted = pinnedAccountId === undefined && rotation
+    ? rotation.order(policy, keyId, model)
+    : permittedAccounts(policy, keyId, model);
   const enabled = permitted.filter(id => policy.accounts.some(account => account.id === id && account.enabled));
   if (pinnedAccountId !== undefined && !enabled.includes(pinnedAccountId)) {
     return { status: 409, reason: "The assigned route is no longer permitted for this conversation." };
