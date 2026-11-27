@@ -2,14 +2,18 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-const scripted = vi.hoisted(() => ({ exp: 1, fail: false }));
-vi.mock('@azure/msal-node', () => ({ PublicClientApplication: class {
-  getTokenCache() { return { deserialize() {}, serialize: () => '{}', getAllAccounts: async () => [{ username: 'offline' }] }; }
-  async acquireTokenSilent() {
-    if (scripted.fail) throw new Error('offline');
-    return { accessToken: `x.${Buffer.from(JSON.stringify({ exp: scripted.exp, tid: 'offline-tenant', oid: 'offline-user' })).toString('base64url')}.x` };
-  }
-} }));
+import { PublicClientApplication } from '@azure/msal-node';
+const scripted = { exp: 1, fail: false, oid: 'offline-user' };
+vi.spyOn(PublicClientApplication.prototype, 'getTokenCache').mockImplementation(() => ({
+  deserialize() {}, serialize: () => '{}',
+  getAllAccounts: async () => [{ username: 'offline', tenantId: 'offline-tenant', localAccountId: 'offline-user' }],
+}) as ReturnType<PublicClientApplication['getTokenCache']>);
+vi.spyOn(PublicClientApplication.prototype, 'acquireTokenSilent').mockImplementation(async () => {
+  if (scripted.fail) throw new Error('offline');
+  const claims = { exp: scripted.exp, tid: 'offline-tenant', oid: scripted.oid };
+  return { accessToken: 'x.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.x' } as Awaited<ReturnType<PublicClientApplication['acquireTokenSilent']>>;
+});
+
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 it('keeps readiness fresh through silent renewal, and reports expired auth without opening a browser', async () => {
   vi.stubEnv('M365_DATA_DIR', mkdtempSync(join(tmpdir(), 'm365-auth-state-')));
@@ -28,4 +32,24 @@ it('keeps readiness fresh through silent renewal, and reports expired auth witho
   scripted.fail = false; scripted.exp = Math.floor(Date.now()/1000) + 3600;
   expect(await refreshAuthenticationSilently()).toBe(true);
   expect(authenticationStatus().status).toBe('ready');
+});
+
+it('rejects a switched token after a successful bound silent refresh', async () => {
+  vi.stubEnv('M365_DATA_DIR', mkdtempSync(join(tmpdir(), 'm365-bound-')));
+  vi.stubEnv('M365_CACHE_FILE', '');
+  vi.stubEnv('M365_SECRETS_FILE', '');
+  vi.resetModules();
+  const { createHash } = await import('node:crypto');
+  const binding = createHash('sha256').update(JSON.stringify(['offline-tenant','offline-user'])).digest('hex');
+  vi.stubEnv('M365_BOUND_ACCOUNT_KEY', binding);
+  const auth = await import('./auth.js');
+  scripted.oid = 'offline-user';
+  scripted.exp = Math.floor(Date.now()/1000) + 3600;
+  await auth.getToken();
+  scripted.oid = 'different-user';
+  try {
+    await expect(auth.getToken()).rejects.toThrow('sign-in required');
+    expect(auth.authenticationStatus().status).toBe('auth_required');
+    expect(auth.authenticationAccountKey()).toBeNull();
+  } finally { scripted.oid = 'offline-user'; }
 });

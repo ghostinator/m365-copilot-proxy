@@ -429,21 +429,44 @@ async function runBrowserLoginOwned(
 
 // --- Token acquisition methods ---
 
+const boundAccountKey = process.env.M365_BOUND_ACCOUNT_KEY;
+
+function identityKey(tenant: unknown, object: unknown): string | null {
+  return typeof tenant === "string" && tenant.length > 0 && typeof object === "string" && object.length > 0
+    ? createHash("sha256").update(JSON.stringify([tenant, object])).digest("hex")
+    : null;
+}
+
+class BoundAccountError extends Error {}
+
+function boundSignInRequired(): never {
+  authenticatedUntil = 0;
+  accountKey = null;
+  authFailure = true;
+  throw new BoundAccountError("Bound Microsoft account sign-in required");
+}
+
+function selectCachedAccount(accounts: msal.AccountInfo[]): msal.AccountInfo | undefined {
+  if (boundAccountKey === undefined) return accounts[0];
+  return accounts.find(account => identityKey(account.tenantId, account.localAccountId) === boundAccountKey) ?? boundSignInRequired();
+}
 export async function getTokenSilent(): Promise<string | null> {
   const app = getApp();
   loadCache(app); // pick up an explicit login completed by the operator's CLI
   const accounts = await app.getTokenCache().getAllAccounts();
-  if (accounts.length === 0) return null;
+  const account = selectCachedAccount(accounts);
+  if (!account) return null;
 
   try {
     const result = await app.acquireTokenSilent({
       scopes: SCOPES,
-      account: accounts[0],
+      account,
     });
+    if (boundAccountKey !== undefined) rememberAuthentication(result.accessToken);
     saveCache(app);
     return result.accessToken;
   } catch (error: any) {
-    if (error.name === "StatePersistenceError") throw error;
+    if (error instanceof BoundAccountError || error.name === "StatePersistenceError") throw error;
     return null;
   }
 }
@@ -594,16 +617,19 @@ export async function getTokenForScope(scopes: string[]): Promise<string | null>
   const accounts = await app.getTokenCache().getAllAccounts();
   log.info(`getTokenForScope: ${scopes.join(",")} — ${accounts.length} accounts in cache`);
 
-  if (accounts.length > 0) {
+  const account = selectCachedAccount(accounts);
+  if (account) {
     try {
       const result = await app.acquireTokenSilent({
         scopes,
-        account: accounts[0],
+        account,
       });
+      if (boundAccountKey !== undefined && identityKey(result.account?.tenantId, result.account?.localAccountId) !== boundAccountKey) boundSignInRequired();
       saveCache(app);
       return result.accessToken;
     } catch (err: any) {
       if (err.name === "StatePersistenceError") throw err;
+      if (boundAccountKey !== undefined) boundSignInRequired();
       log.info(`getTokenForScope: silent failed (${err.message}), trying browser login`);
     }
   }
@@ -639,9 +665,10 @@ function rememberAuthentication(token: string): string {
   try {
     const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
     authenticatedUntil = claims.exp * 1000;
-    accountKey = typeof claims.tid === "string" && typeof claims.oid === "string" ? createHash("sha256").update(JSON.stringify([claims.tid, claims.oid])).digest("hex") : null;
+    accountKey = identityKey(claims.tid, claims.oid);
   }
   catch { authenticatedUntil = Date.now() + 60_000; accountKey = null; }
+  if (boundAccountKey !== undefined && accountKey !== boundAccountKey) boundSignInRequired();
   if (!Number.isFinite(authenticatedUntil)) authenticatedUntil = Date.now() + 60_000;
   authFailure = false;
   return token;
@@ -698,6 +725,7 @@ async function doGetToken(): Promise<string> {
     return silent;
   }
 
+  if (boundAccountKey !== undefined) boundSignInRequired();
   const secrets = loadSecrets();
   // Automated (headless) login by default. A headless host (systemd, CI, second
   // PC) must fail LOUDLY rather than hang on an invisible prompt or pop a browser
