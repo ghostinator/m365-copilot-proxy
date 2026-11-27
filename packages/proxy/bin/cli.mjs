@@ -1,4 +1,4 @@
-import { createDashboardEnrollment, installDashboardEnrollment } from "./account-enrollment.mjs";
+import { createDashboardEnrollment, installDashboardEnrollment, withIdleDashboardEnrollment } from "./account-enrollment.mjs";
 import { migrateAccounts, migrationLock } from "./account-migration.mjs";
 import { Updates } from "./updates.mjs";
 import { linuxService } from "./linux-service.mjs";
@@ -124,11 +124,14 @@ export async function main(args) {
     if (existsSync(join(dataDir, "instance.json"))) throw new Error("Stop the proxy before enrolling a Microsoft account");
     const runtime = await import(runtimeUrl.href);
     protectDataDir();
-    const accountDir = runtime.accountDataRoot(dataDir, args[2], true);
-    run(process.execPath, [join(root, "bin/account-worker.mjs"), "--enroll"], {
-      env: runtime.accountProcessEnv(accountDir),
-      windowsHide: false,
-      timeout: 610_000,
+    await withIdleDashboardEnrollment({ root, dataDir }, () => {
+      if (existsSync(join(dataDir, "instance.json"))) throw new Error("Stop the proxy before enrolling a Microsoft account");
+      const accountDir = runtime.accountDataRoot(dataDir, args[2], true);
+      run(process.execPath, [join(root, "bin/account-worker.mjs"), "--enroll"], {
+        env: runtime.accountProcessEnv(accountDir),
+        windowsHide: false,
+        timeout: 610_000,
+      });
     });
     console.log("Microsoft account enrollment saved.");
     return;

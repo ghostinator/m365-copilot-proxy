@@ -49,6 +49,9 @@ it("starts enrollment only with a valid application key and a same-origin operat
   const bearer = { authorization: "Bearer " + key.token };
   try {
     expect((await invoke(body)).status).toBe(401);
+    expect((await invoke({action:"account-routing-quick-preview",revision:"missing",accountId:"second-account",keyId:"legacy"})).status).toBe(401);
+    expect((await invoke({action:"account-routing-quick-apply",revision:"missing",previewDigest:"0".repeat(64),
+      policy:{version:1,accounts:[],keys:[],models:[],defaultAccountOrder:"deny"}})).status).toBe(401);
     expect((await invoke(body, {...bearer, "x-m365-operator": ""})).status).toBe(403);
     expect((await invoke(body, {...bearer, origin: "https://foreign.test"})).status).toBe(403);
     expect((await invoke({...body, accountId: "../outside"}, bearer)).status).toBe(400);

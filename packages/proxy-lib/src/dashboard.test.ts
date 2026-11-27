@@ -167,7 +167,7 @@ it("organizes unique controls into accessible tabs and preserves filters when sw
   expect(page).toContain('id="conversation-recording-view"');
   const elements = new Map<string, any>();
   const element = (id: string) => {
-    if (!elements.has(id)) elements.set(id, { value: "", hidden: false, attributes: {} as Record<string, string>, listeners: {} as Record<string, Function>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(key: string, callback: Function) { this.listeners[key] = callback; }, focus: vi.fn() });
+    if (!elements.has(id)) elements.set(id, { value: "", hidden: false, attributes: {} as Record<string, string>, listeners: {} as Record<string, Function>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(key: string, callback: Function) { this.listeners[key] = callback; }, replaceChildren() {}, focus: vi.fn() });
     return elements.get(id);
   };
   const location = { hash: "#errors" };
@@ -183,6 +183,9 @@ it("organizes unique controls into accessible tabs and preserves filters when sw
   element("tab-models").listeners.keydown({ key: "ArrowRight", preventDefault() {} });
   expect(element("tab-errors").focus).toHaveBeenCalledOnce();
   expect(element("tab-errors").attributes["aria-selected"]).toBe("true");
+  element("tab-errors").listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  expect(element("tab-accounts").focus).toHaveBeenCalledOnce();
+  expect(element("panel-accounts").hidden).toBe(false);
   expect(element("activity-range").value).toBe("7d");
 });
 

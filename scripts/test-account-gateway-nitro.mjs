@@ -79,6 +79,7 @@ try {
       };
     }
     export async function installDashboardEnrollment() { throw Error("This fixture never registers tasks"); }
+    export async function withIdleDashboardEnrollment() { throw Error("This fixture never runs maintenance enrollment"); }
   `);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^M365_|^NITRO_|^(?:HOST|PORT|NODE_OPTIONS)$/i.test(key)));
   child = spawn(process.execPath, [join(service, "bin", "m365-proxy.mjs"), "serve"], { env: { ...env, M365_DATA_DIR: data, M365_UPDATE_PENDING: "1" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
