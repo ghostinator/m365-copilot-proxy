@@ -197,5 +197,7 @@ browser profile and login secrets stay in their existing private state. The
 gateway's private workers receive an MSAL cache and identity binding per
 account. Gateway conversations gain a local serving-account attribute while
 previous rows remain **Legacy / unassigned** and v5 archives remain readable.
-Migration rollback changes the mode after verification and retains later
-history, keys, worker state, and routing records.
+Migration rollback verifies the snapshot, the original routing policy and
+that attributed activity belongs to the original account before switching modes. It retains later history, keys and
+revocations, worker state, and routing records. Once a second account has
+served activity, use gateway recovery to keep that account's history scoped.

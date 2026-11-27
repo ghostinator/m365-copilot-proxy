@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const temp = mkdtempSync(join(tmpdir(), "m365-account-migration-"));
-const data = join(temp, "state");
+let data = join(temp, "state");
 const service = join(temp, "service");
 const source = resolve(process.argv[2] ?? join(import.meta.dirname, "../packages/proxy"));
 const bundledNode = join(source, process.platform === "win32" ? "node.exe" : "node");
@@ -159,6 +159,44 @@ try {
   await stop();
   console.log("PASS: supervised cutover preserved URL, keys, model preset, v5 history and full-history routing to A");
 
+  const secondPhase = join(temp, "second-phase");
+  cpSync(data, secondPhase, { recursive: true });
+  if (process.platform !== "win32") {
+    for (const path of ["accounts", "accounts/original", "account-migration-backup"]) chmodSync(join(secondPhase, path), 0o700);
+  }
+  write("accounts/original/identity.json", { version: 1, accountKey: "a".repeat(64) });
+  await start();
+  await waitFor(async () => (await (await status())?.json())?.status === "auth_required", "failed startup readiness");
+  await assert.rejects(accounts("--rollback"), /active or ambiguous/);
+  await stop();
+  const backupCache = join(data, "account-migration-backup/msal-cache.json");
+  writeFileSync(backupCache, "{}");
+  await assert.rejects(accounts("--rollback"), /checksum/);
+  assert.equal(read("server.json").accountGateway, true);
+  writeFileSync(backupCache, originalCache);
+  const gatewayConfig = read("server.json");
+  const { apiKey, ...optional } = gatewayConfig;
+  write("server.json", optional);
+  await assert.rejects(accounts("--rollback"), /keys mode required/);
+  write("server.json", gatewayConfig);
+  const laterKey = JSON.parse(await cli("keys", "create", "Post-cutover app"));
+  await assert.rejects(accounts("--rollback"), /would broaden/);
+  assert.equal(read("server.json").accountGateway, true);
+  await cli("keys", "revoke", laterKey.id);
+  assert.equal(JSON.parse(await accounts("--rollback")).snapshotVerified, true);
+  assert.deepEqual(read("server.json"), JSON.parse(originalConfig));
+  assert.equal(readFileSync(join(data, "msal-cache.json"), "utf8"), originalCache);
+  await start();
+  await ready();
+  assert.equal((await chat(named.token, [opener])).model, model);
+  await chat(legacy, [{ role: "user", content: "Legacy key still works after rollback." }]);
+  await chat(laterKey.token, [opener], 401);
+  assert.equal(routeEvents().at(-1).user, "offline-a");
+  await stop();
+  console.log("PASS: failed A-only readiness, verified rollback, original-key recovery and denial of the retired later key");
+  data = env.M365_DATA_DIR = secondPhase;
+  const policyPath = join(data, "account-routing.json");
+  const baselinePolicy = readFileSync(policyPath, "utf8");
   const second = JSON.parse(await cli("keys", "create", "Offline app B"));
   mkdirSync(join(data, "accounts/second"), { mode: 0o700 });
   write("accounts/second/msal-cache.json", cache("offline-b"));
@@ -213,26 +251,21 @@ try {
   await chat(named.token, [opener]);
   assert.equal(routeEvents().at(-1).user, "offline-a");
   await stop();
-  write("accounts/original/identity.json", { version: 1, accountKey: "a".repeat(64) });
-  await start();
-  await waitFor(async () => (await (await status())?.json())?.status === "auth_required", "failed startup readiness");
-  await assert.rejects(accounts("--rollback"), /active or ambiguous/);
-  await stop();
-  const backupCache = join(data, "account-migration-backup/msal-cache.json");
-  writeFileSync(backupCache, "{}");
-  await assert.rejects(accounts("--rollback"), /checksum/);
+  await cli("keys", "revoke", second.id);
+  await assert.rejects(accounts("--rollback"), /cutover-only/);
   assert.equal(read("server.json").accountGateway, true);
-  writeFileSync(backupCache, originalCache);
-  assert.equal(JSON.parse(await accounts("--rollback")).snapshotVerified, true);
-  assert.deepEqual(read("server.json"), JSON.parse(originalConfig));
-  assert.equal(readFileSync(join(data, "msal-cache.json"), "utf8"), originalCache);
-  await start();
-  await ready();
-  assert.equal((await chat(named.token, [opener])).model, model);
-  await chat(legacy, [{ role: "user", content: "Legacy key still works after rollback." }]);
-  assert.equal(routeEvents().at(-1).user, "offline-a");
-  await stop();
-  console.log("PASS: bad binding, failed gateway readiness, verified rollback and original-key recovery");
+  const multiAccountPolicy = readFileSync(policyPath, "utf8");
+  const secondary = join(data, "accounts/second");
+  const savedSecondary = join(temp, "saved-account-b");
+  renameSync(secondary, savedSecondary);
+  writeFileSync(policyPath, baselinePolicy);
+  try { await assert.rejects(accounts("--rollback"), /cutover-only/); }
+  finally {
+    renameSync(savedSecondary, secondary);
+    writeFileSync(policyPath, multiAccountPolicy);
+  }
+  assert.equal(read("server.json").accountGateway, true);
+  console.log("PASS: rollback refused after B served activity, even with B's key retired and baseline routing files restored");
 } finally {
   if (child) {
     try { await stop(); }

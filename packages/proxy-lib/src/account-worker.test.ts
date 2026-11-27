@@ -9,6 +9,7 @@ import { AccountWorkerClient, withAccountEnrollment } from "./account-worker.js"
 let dir: string;
 let workers: AccountWorkerClient;
 
+const bindingFor = (id: string) => createHash("sha256").update(id).digest("hex");
 const request = { requestId: "test-request", assignmentId: "test-assignment", keyId: "legacy", body: { model: "gpt-5.5", messages: [{ role: "user" as const, content: "hello" }] } };
 
 beforeEach(() => {
@@ -16,7 +17,7 @@ beforeEach(() => {
   for (const id of ["alpha", "beta", "wrong", "missing", "restart", "registry"]) {
     const root = join(dir, "accounts", id);
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    const accountKey = createHash("sha256").update(id).digest("hex");
+    const accountKey = bindingFor(id);
     writeFileSync(join(root, "identity.json"), JSON.stringify({ version: 1, accountKey }));
     if (id !== "missing") writeFileSync(join(root, "fixture-cache"), id === "wrong" ? "wrong identity" : accountKey);
   }
@@ -57,7 +58,7 @@ beforeEach(() => {
       if (frame.type === 'close') process.disconnect();
     });
   `);
-  workers = new AccountWorkerClient({ dataDir: dir, workerPath: script, modelFingerprint: () => "fixture" });
+  workers = new AccountWorkerClient({ dataDir: dir, workerPath: script, modelFingerprint: () => "fixture", accountBinding: bindingFor });
 });
 afterEach(async () => {
   await workers?.close();
@@ -123,6 +124,25 @@ describe("account workers", () => {
     await expect(workers.run("alpha", request)).rejects.toThrow("unavailable");
   });
 
+  it("rejects a different enrolled principal after restarting a worker under the same account ID", async () => {
+    const restart = () => new AccountWorkerClient({
+      dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => "fixture", accountBinding: bindingFor,
+    });
+    await workers.close();
+    workers = restart();
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    await workers.close();
+
+    const root = join(dir, "accounts", "alpha");
+    const accountKey = "f".repeat(64);
+    writeFileSync(join(root, "identity.json"), JSON.stringify({ version: 1, accountKey }));
+    writeFileSync(join(root, "fixture-cache"), accountKey);
+    workers = restart();
+    expect(await workers.start("alpha")).toEqual({ state: "sign-in-required" });
+    expect(readFileSync(join(root, "launches"), "utf8")).toBe("init\n");
+    await expect(workers.run("alpha", request)).rejects.toThrow("unavailable");
+  });
+
   it("ignores a stale nonce after a crash and replacement launch", async () => {
     expect(await workers.start("restart")).toEqual({ state: "unavailable" });
     await expect.poll(() => workers.status("restart").state).toBe("ready");
@@ -160,7 +180,7 @@ describe("account workers", () => {
   it("retires a stale registry only after the admitted stream finishes", async () => {
     let fingerprint = "fixture";
     await workers.close();
-    workers = new AccountWorkerClient({ dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => fingerprint });
+    workers = new AccountWorkerClient({ dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => fingerprint, accountBinding: bindingFor });
     expect(await workers.start("alpha")).toEqual({ state: "ready" });
     const reply = await workers.run("alpha", request);
     fingerprint = "replacement";

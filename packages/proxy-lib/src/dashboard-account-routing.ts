@@ -102,8 +102,12 @@ export function dashboardRoutingCommand(gateway: AccountGateway | undefined, com
 
   const changed = command.policy.accounts.map(account => {
     const previous = existing.get(account.id);
-    if (!enrolled.has(account.id) && (!previous || account.enabled && !previous.enabled)) throw new Error("Enable only accounts enrolled on the host.");
-    return { ...account, identityRef: previous?.identityRef ?? account.id };
+    const enrolledBinding = gateway.enrolledAccountBinding(account.id);
+    const identityRef = previous?.identityRef ?? enrolledBinding;
+    if (!identityRef || (account.enabled && !previous?.enabled && enrolledBinding !== identityRef)) {
+      throw new Error("Enable only accounts whose enrolled identity matches the host routing policy.");
+    }
+    return { ...account, identityRef };
   });
   const policy = gateway.previewRouting(command.revision, { ...command.policy, accounts: changed });
   const digest = createHmac("sha256", previewKey).update(JSON.stringify([command.revision, policy])).digest("hex");

@@ -2,14 +2,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 import { AccountGateway } from "./account-gateway.js";
 import { AffinityStore } from "./account-affinity.js";
 import { ApiKeyStore } from "./api-keys.js";
 import { AccountRoutingStore, type RoutingPolicy, type WorkerAvailability } from "./account-routing-policy.js";
 import { createApp } from "./index.js";
+import { messageDigest } from "./session-pool.js";
 import type { WorkerReply, WorkerRequest } from "./account-worker.js";
 
 const MODEL = "gpt-5.5-think-deeper";
+const assistant = { role: "assistant", content: "ok" } as const;
 const deployments: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const dispose of deployments.splice(0)) await dispose(); });
 
@@ -20,17 +24,17 @@ function fixture() {
   const routing = new AccountRoutingStore(directory, { getModelIds: () => [MODEL] });
   const policy: RoutingPolicy = {
     version: 1, defaultAccountOrder: "deny",
-    accounts: ["a", "b"].map(id => ({ id, label: "Private " + id, identityRef: id, enabled: true })),
+    accounts: ["a", "b"].map(id => ({ id, label: "Private " + id, identityRef: id.repeat(64), enabled: true })),
     keys: [{ keyId: key.id, models: [MODEL], accounts: ["a", "b"], defaultModel: MODEL }],
     models: [{ modelId: MODEL, accounts: ["a", "b"] }],
   };
   routing.save(routing.read().revision, policy);
   const states = new Map<string, WorkerAvailability>([["a", { state: "ready" }], ["b", { state: "ready" }]]);
   const run = vi.fn(async (_id: string, request: WorkerRequest, _signal?: AbortSignal): Promise<WorkerReply> => {
-    const response = Response.json({ id: "chatcmpl-test", model: MODEL, choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+    const response = Response.json({ id: "chatcmpl-test", model: MODEL, choices: [{ message: assistant, finish_reason: "stop" }] });
     return {
       status: response.status, headers: response.headers, body: response.body!,
-      completion: Promise.resolve({ status: 200, model: request.body.model!, upstreamAttempts: 1, upstreamFailures: 0 }),
+      completion: Promise.resolve({ status: 200, model: request.body.model!, upstreamAttempts: 1, upstreamFailures: 0, assistantFingerprint: messageDigest(assistant) }),
     };
   });
   const workers = { run, status: (id: string) => states.get(id)!, start: async (id: string) => states.get(id)!, close: vi.fn(async () => {}) };
@@ -44,7 +48,8 @@ function fixture() {
       headers: { Authorization: "Bearer " + key.token, "Content-Type": "application/json", ...headers },
     }));
   }
-  return { send, run, states, policy, routing, key, keys, workers, affinity };
+  const fetch: typeof globalThis.fetch = (input, init) => app.fetch(new Request(input, init));
+  return { send, fetch, run, states, policy, routing, key, keys, workers, affinity };
 }
 
 const chat = "/v1/chat/completions";
@@ -61,12 +66,12 @@ function streamReply(calls: { chunk: boolean; cancel: boolean }) {
   const encoder = new TextEncoder();
   const chunk = (delta: object, finish_reason = null as string | null) =>
     "data: " + JSON.stringify({ id: "chatcmpl-test", model: MODEL, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] }) + "\n\n";
-  const terminal = { status: 200, model: MODEL, upstreamAttempts: 1, upstreamFailures: 0 };
+  const terminal = { status: 200, model: MODEL, upstreamAttempts: 1, upstreamFailures: 0, assistantFingerprint: messageDigest(assistant) };
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {
       controller.enqueue(encoder.encode(chunk({ role: "assistant" })));
       if (calls.chunk) {
-        controller.enqueue(encoder.encode(chunk({ content: "ok" }) + chunk({}, "stop") + "data: [DONE]\n\n"));
+        controller.enqueue(encoder.encode(chunk({ content: assistant.content }) + chunk({}, "stop") + "data: [DONE]\n\n"));
         controller.close();
         finished.resolve(terminal);
       }
@@ -85,6 +90,81 @@ describe("account gateway", () => {
     const text = await response.text();
     expect(text).toContain(event);
     expect(text).toContain("ok");
+  });
+
+  it.each([false, true])("keeps Responses text history on its account after a native round-trip (stream=%s)", async stream => {
+    const { fetch, key, routing, policy, run } = fixture();
+    const client = new OpenAI({ baseURL: "http://localhost/v1", apiKey: key.token, fetch, maxRetries: 0 });
+    const user = { role: "user", content: "synthetic" } as const;
+    const initial = { model: MODEL, input: [user], store: false };
+    if (stream) run.mockResolvedValueOnce(streamReply({ chunk: true, cancel: false }));
+    const reply = stream ? await client.responses.stream(initial).finalResponse() : await client.responses.create(initial);
+    expect(reply.output_text).toBe(assistant.content);
+    const replyMessage = reply.output.find(item => item.type === "message");
+    if (!replyMessage) throw new Error("Missing Responses output message");
+
+    policy.keys[0].accounts = ["b", "a"];
+    routing.save(routing.read().revision, policy);
+    const followup = { role: "user", content: "continue" } as const;
+    const continuation = await client.responses.create({ ...initial, input: [user, replyMessage, followup] });
+    expect(continuation.output_text).toBe(assistant.content);
+    expect(run.mock.calls.map(([account]) => account)).toEqual(["a", "a"]);
+  });
+
+  it.each([false, true])("keeps Messages text history on its account after a native round-trip (stream=%s)", async stream => {
+    const { fetch, key, routing, policy, run } = fixture();
+    const client = new Anthropic({ baseURL: "http://localhost", apiKey: key.token, fetch, maxRetries: 0 });
+    const user = { role: "user", content: "synthetic" } as const;
+    const initial = { model: MODEL, messages: [user], max_tokens: 100 };
+    if (stream) run.mockResolvedValueOnce(streamReply({ chunk: true, cancel: false }));
+    const reply = stream ? await client.messages.stream(initial).finalMessage() : await client.messages.create(initial);
+    expect(reply.content).toEqual([{ type: "text", text: assistant.content }]);
+
+    policy.keys[0].accounts = ["b", "a"];
+    routing.save(routing.read().revision, policy);
+    const followup = { role: "user", content: "continue" } as const;
+    const continuation = await client.messages.create({ ...initial, messages: [user, { role: "assistant", content: reply.content }, followup] });
+    expect(continuation.content).toEqual([{ type: "text", text: assistant.content }]);
+    await expect(client.messages.create({
+      ...initial, messages: [user, { role: "assistant", content: [{ type: "text", text: "forged reply" }] }, followup],
+    })).rejects.toMatchObject({ status: 409 });
+    expect(run.mock.calls.map(([account]) => account)).toEqual(["a", "a"]);
+  });
+
+  it.each(["responses", "messages"])("keeps a native %s tool round trip on the same account", async protocol => {
+    const { send, routing, policy, run } = fixture();
+    const call = { id: "call_fixture", type: "function" as const,
+      function: { name: "lookup", arguments: JSON.stringify({ query: "local", limit: 2 }) } };
+    const reply = { role: "assistant" as const, content: null, tool_calls: [call] };
+    const workerResponse = Response.json({
+      id: "chatcmpl-tool", model: MODEL, choices: [{ message: reply, finish_reason: "tool_calls" }],
+    });
+    run.mockResolvedValueOnce({
+      status: 200, body: workerResponse.body!, headers: workerResponse.headers,
+      completion: Promise.resolve({
+        status: 200, model: MODEL, upstreamAttempts: 1, upstreamFailures: 0, assistantFingerprint: messageDigest(reply),
+      }),
+    });
+    const user = { role: "user", content: "Look up the local record." };
+    const schema = { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } } };
+    const isResponses = protocol === "responses";
+    const path = "/v1/" + protocol;
+    const body = isResponses
+      ? { input: [user], tools: [{ type: "function", name: "lookup", parameters: schema }] }
+      : { messages: [user], max_tokens: 100, tools: [{ name: "lookup", input_schema: schema }] };
+    const first = await send(path, body);
+    expect(first.status).toBe(200);
+    const output = await first.json();
+
+    policy.keys[0].accounts = ["b", "a"];
+    routing.save(routing.read().revision, policy);
+    const second = await send(path, isResponses
+      ? { ...body, input: [user, ...output.output, { type: "function_call_output", call_id: call.id, output: "found" }] }
+      : { ...body, messages: [user, { role: "assistant", content: output.content },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: call.id, content: "found" }] }] });
+    expect(second.status).toBe(200);
+    await second.json();
+    expect(run.mock.calls.map(([account]) => account)).toEqual(["a", "a"]);
   });
 
   it.each(endpointCases)("propagates stream cancellation for %s", async (path, body) => {

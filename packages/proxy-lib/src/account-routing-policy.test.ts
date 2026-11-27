@@ -14,8 +14,8 @@ function policy(): RoutingPolicy {
   return {
     version: 1,
     accounts: [
-      { id: "A", label: "Alpha", enabled: true, identityRef: "binding-a" },
-      { id: "B", label: "Beta", enabled: true, identityRef: "binding-b" },
+      { id: "A", label: "Alpha", enabled: true, identityRef: "a".repeat(64) },
+      { id: "B", label: "Beta", enabled: true, identityRef: "b".repeat(64) },
     ],
     defaultAccountOrder: ["A", "B"],
     keys: [{ keyId, models: [model], accounts: ["A", "B"], defaultModel: model }],
@@ -116,6 +116,24 @@ describe("account routing policy", () => {
       expect(second.read()).toEqual(saved);
       expect(() => assertModelsRetained(config, [])).toThrow(/demo/);
       expect(() => assertModelsRetained(config, [model])).not.toThrow();
+    });
+  });
+
+  it("retains an established account binding when a policy is edited", () => {
+    withStore(store => {
+      const established = policy();
+      const saved = store.save(store.read().revision, established);
+      const reassigned = structuredClone(established);
+      reassigned.accounts[0]!.identityRef = "c".repeat(64);
+      expect(() => store.save(saved.revision, reassigned)).toThrow(/binding/i);
+      const removed = structuredClone(established);
+      removed.accounts.shift();
+      removed.defaultAccountOrder = ["B"];
+      removed.keys[0]!.accounts = ["B"];
+      removed.models[0]!.accounts = ["B"];
+      expect(() => store.save(saved.revision, removed)).toThrow(/disable/i);
+      established.accounts[0]!.enabled = false;
+      expect(store.save(saved.revision, established).policy.accounts[0]?.enabled).toBe(false);
     });
   });
 

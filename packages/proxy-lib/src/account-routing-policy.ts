@@ -9,6 +9,7 @@ import { accountIdSchema as accountId } from "./activity-schema.js";
 const keyId = z.union([z.uuid(), z.literal("legacy")]);
 const safeText = z.string().trim().min(1).max(100).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const modelId = z.string().trim().min(1).max(100);
+const accountBinding = z.string().regex(/^[a-f0-9]{64}$/);
 
 function unique<T>(values: T[]): boolean {
   return new Set(values).size === values.length;
@@ -18,7 +19,7 @@ const accountList = z.array(accountId).min(1).refine(unique);
 const modelList = z.array(modelId).min(1).refine(unique);
 const policySchema = z.strictObject({
   version: z.literal(1),
-  accounts: z.array(z.strictObject({ id: accountId, label: safeText, enabled: z.boolean(), identityRef: safeText })),
+  accounts: z.array(z.strictObject({ id: accountId, label: safeText, enabled: z.boolean(), identityRef: accountBinding })),
   defaultAccountOrder: z.union([accountList, z.literal("deny")]),
   keys: z.array(z.strictObject({
     keyId,
@@ -183,6 +184,11 @@ export class AccountRoutingStore {
     if (!initializingMigration) delete policy.migration;
     if (initializingMigration && !policy.migration) throw new Error("The original account and migrated application keys are required.");
     validatePolicy(policy);
+    const candidateBindings = new Map(policy.accounts.map(account => [account.id, account.identityRef]));
+    for (const { id, identityRef } of previous.policy.accounts) {
+      if (!candidateBindings.has(id)) throw new Error("Disable an existing account instead of removing its binding.");
+      if (candidateBindings.get(id) !== identityRef) throw new Error("An existing account binding cannot be changed.");
+    }
     assertModelsRetained(policy, (this.options.getModelIds ?? getAvailableModels)());
     const keyIds = new Set(this.options.getKeyIds?.() ?? this.configuredKeyIds());
     if (policy.keys.some(key => !keyIds.has(key.keyId))) throw new Error("Account routing references an unknown application key.");

@@ -163,15 +163,27 @@ export class AccountWorkerClient {
   private readonly workers = new Map<string, Worker>();
   private closing?: Promise<void>;
 
-  constructor(private readonly options: { dataDir: string; workerPath: string; modelFingerprint?: () => string; modelCatalog?: () => unknown }) {}
+  constructor(private readonly options: {
+    dataDir: string;
+    workerPath: string;
+    accountBinding(id: string): string | undefined;
+    modelFingerprint?: () => string;
+    modelCatalog?: () => unknown;
+  }) {}
+
+  enrolledBinding(accountId: string): string | undefined {
+    try { return readAccountBinding(accountDataRoot(this.options.dataDir, accountId)); }
+    catch { return undefined; }
+  }
+
+  private matchesBinding(accountId: string, binding: string): boolean {
+    try { return this.enrolledBinding(accountId) === binding && this.options.accountBinding(accountId) === binding; }
+    catch { return false; }
+  }
 
   enrolledIds(): string[] {
-    try {
-      return readdirSync(join(this.options.dataDir, "accounts")).filter(id => {
-        try { readAccountBinding(accountDataRoot(this.options.dataDir, id)); return true; }
-        catch { return false; }
-      });
-    } catch { return []; }
+    try { return readdirSync(join(this.options.dataDir, "accounts")).filter(id => this.enrolledBinding(id)); }
+    catch { return []; }
   }
 
   status(accountId: string): WorkerAvailability {
@@ -181,10 +193,7 @@ export class AccountWorkerClient {
     if (!worker || !launch || worker.availability.state !== "ready") {
       return structuredClone(worker?.availability ?? { state: "unavailable" });
     }
-    let accountKey: string | undefined;
-    try { accountKey = readAccountBinding(accountDataRoot(this.options.dataDir, accountId)); }
-    catch { /* A removed or redirected binding requires host enrollment. */ }
-    if (accountKey !== launch.binding) {
+    if (!this.matchesBinding(accountId, launch.binding)) {
       worker.availability = { state: "sign-in-required" };
       launch.intentional = true;
       launch.child.kill();
@@ -214,6 +223,7 @@ export class AccountWorkerClient {
     try {
       directory = accountDataRoot(this.options.dataDir, accountId);
       binding = readAccountBinding(directory);
+      if (binding !== this.options.accountBinding(accountId)) throw unavailable();
     } catch {
       return worker.availability = { state: "sign-in-required" };
     }
@@ -259,7 +269,8 @@ export class AccountWorkerClient {
     child.on("error", () => child.kill());
     child.on("message", (frame: Frame) => {
       if (runtime.active !== launch || frame?.version !== VERSION || frame.nonce !== launch.nonce) return;
-      if (frame.type === "sign-in-required" || (frame.type === "ready" && frame.accountKey !== binding)) {
+      if (frame.type === "sign-in-required" || (frame.type === "ready" &&
+        (frame.accountKey !== binding || !this.matchesBinding(accountId, binding)))) {
         runtime.availability = { state: "sign-in-required" };
         launch.intentional = true;
         resolveReady(runtime.availability);

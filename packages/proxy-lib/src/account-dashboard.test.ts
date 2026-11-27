@@ -39,6 +39,7 @@ describe("account gateway dashboard reads", () => {
   });
 });
 const model = "claude-opus";
+const bindings = new Map([["alpha", "a".repeat(64)], ["beta", "b".repeat(64)], ["gamma", "c".repeat(64)]]);
 const dispose: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of dispose.splice(0)) await cleanup();
@@ -53,14 +54,15 @@ function gatewayFixture() {
   const routing = new AccountRoutingStore(directory);
   routing.save("missing", {
     version: 1, defaultAccountOrder: "deny",
-    accounts: [{ id: "alpha", label: "Private Alpha", enabled: true, identityRef: "hidden-binding-reference" },
-      { id: "beta", label: "Private Beta", enabled: true, identityRef: "hidden-second-binding" }],
+    accounts: [{ id: "alpha", label: "Private Alpha", enabled: true, identityRef: bindings.get("alpha")! },
+      { id: "beta", label: "Private Beta", enabled: true, identityRef: bindings.get("beta")! }],
     keys: [{ keyId: first.id, models: [model], accounts: ["alpha"] }, { keyId: second.id, models: ["gpt-5.5"], accounts: ["beta"] }],
     models: [{ modelId: model, accounts: ["alpha"] }, { modelId: "gpt-5.5", accounts: ["beta"] }],
   });
   const done = Promise.withResolvers<{ model: string; status: number; upstreamAttempts: number; upstreamFailures: number; quota?: { metering?: Record<string, number>; exhaustedUntil?: number } }>();
+  const enrollment = new Map(bindings);
   const workers = {
-    enrolledIds: () => ["alpha", "beta"], status: () => ({ state: "ready" as const }),
+    enrolledIds: () => [...enrollment.keys()], enrolledBinding: (id: string) => enrollment.get(id), status: () => ({ state: "ready" as const }),
     start: async () => ({ state: "ready" as const }), close: async () => {},
     run: vi.fn(async () => ({ status: 200, headers: new Headers({ "content-type": "text/event-stream" }),
       body: new ReadableStream<Uint8Array>({ pull(controller) {
@@ -80,7 +82,7 @@ function gatewayFixture() {
     return app.fetch(new Request("http://localhost" + path, { method: "POST", headers: new Headers({ "Content-Type": "application/json", ...headers }), body: JSON.stringify(body) }), { remoteAddress });
   }
   const signed = { "x-m365-operator": grant, origin: "http://localhost" };
-  return { gateway, get, post, workers, done, routing, directory, first, second, signed,
+  return { gateway, get, post, workers, done, routing, directory, first, second, signed, enrollment,
     auth: (key: { token: string }) => ({ Authorization: "Bearer " + key.token }),
     command: (body: object, headers = signed) => post("/v1/proxy/operator", body, headers) };
 }
@@ -95,7 +97,7 @@ it("keeps operator, two applications, and allowlisted aggregate views isolated",
   expect(operator.sources.recent).toEqual(expect.arrayContaining([expect.objectContaining({ accountLabel: "Legacy / unassigned" })]));
   const routing = await (await f.command({ action: "account-routing-status" })).text();
   expect(routing).toContain("Private Alpha");
-  expect(routing).not.toContain("hidden-binding-reference");
+  expect(routing).not.toContain(bindings.get("alpha"));
   for (const [own, other] of [[f.first, f.second], [f.second, f.first], [f.first, f.second]]) {
     const status = await (await f.get("/v1/proxy/status?requestKey=" + other.id, f.auth(own))).json();
     expect(status.scope).toBe("application");
@@ -173,7 +175,22 @@ it("requires a same-origin, exact and current preview before writing enrolled ro
   expect((await f.command(unknown)).status).toBe(409);
   expect((await f.command(apply)).status).toBe(200);
   expect((await f.command(apply)).status).toBe(409);
-  expect(f.routing.read().policy.accounts[0]).toMatchObject({ label: "Renamed local label", identityRef: "hidden-binding-reference" });
+  expect(f.routing.read().policy.accounts[0]).toMatchObject({ label: "Renamed local label", identityRef: bindings.get("alpha")! });
+});
+
+it("binds a newly activated account privately to the principal from the exact preview", async () => {
+  const f = gatewayFixture();
+  const status = await (await f.command({ action: "account-routing-status" })).json();
+  status.policy.accounts.push({ id: "gamma", label: "New account", enabled: true });
+  const command = { action: "account-routing-preview", revision: status.revision, policy: status.policy };
+  const preview = await (await f.command(command)).json();
+  expect(JSON.stringify(preview)).not.toContain(bindings.get("gamma"));
+  const apply = { ...preview, action: "account-routing-apply" };
+  f.enrollment.set("gamma", "d".repeat(64));
+  expect((await f.command(apply)).status).toBe(409);
+  f.enrollment.set("gamma", bindings.get("gamma")!);
+  expect((await f.command(apply)).status).toBe(200);
+  expect(f.routing.read().policy.accounts.find(account => account.id === "gamma")?.identityRef).toBe(bindings.get("gamma"));
 });
 
 it("records one cancelled request with observed late attempts and scopes allowance reads", async () => {

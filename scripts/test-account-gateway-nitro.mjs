@@ -35,7 +35,7 @@ try {
   }));
   writeFileSync(join(data, "account-routing.json"), JSON.stringify({
     version: 1, revision: "1b9a7928-fdb0-4422-830c-9f39f30c1576", defaultAccountOrder: "deny",
-    accounts: [{ id: "fixture", enabled: true, label: "Local", identityRef: "fixture" }],
+    accounts: [{ id: "fixture", enabled: true, label: "Local", identityRef: "1".repeat(64) }],
     models: [{ modelId: model, accounts: ["fixture"] }],
     keys: [{ keyId: "legacy", models: [model], accounts: ["fixture"], defaultModel: model },
       { keyId: other.id, models: [model], accounts: ["fixture"] }],

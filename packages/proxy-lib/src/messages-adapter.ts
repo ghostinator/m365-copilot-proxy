@@ -1,6 +1,6 @@
 import { ChatCompletionRequest } from './schemas.js';
 import { adaptProtocolResponse } from './protocol-stream.js';
-import { ignoredControls, invalid, list, object, rejectFields, string, validateHistory, type ClientAdapterRequest, type Wire } from './client-adapter-types.js';
+import { ignoredControls, invalid, list, normalizeAssistantText, object, rejectFields, string, validateHistory, type ClientAdapterRequest, type Wire } from './client-adapter-types.js';
 
 // Copilot cannot compile "$schema" (Claude Code puts it on every tool schema); drop it at any depth.
 // Keys of property maps are names, not keywords, so a property literally called "$schema" survives.
@@ -73,6 +73,6 @@ export function parseMessagesRequest(value: unknown): ClientAdapterRequest {
     else if(c.type==='auto'||c.type==='none') choice=c.type;
     else invalid('Unsupported tool_choice');
   }
-  const body=ChatCompletionRequest.parse({model:input.model,messages,tools,tool_choice:choice,stream:input.stream,stream_options:{include_usage:true}});
+  const body=ChatCompletionRequest.parse({model:input.model,messages:messages.map(normalizeAssistantText),tools,tool_choice:choice,stream:input.stream,stream_options:{include_usage:true}});
   return {body,adapt:response=>adaptProtocolResponse(response,'messages',body.model,ignoredControls(input))};
 }

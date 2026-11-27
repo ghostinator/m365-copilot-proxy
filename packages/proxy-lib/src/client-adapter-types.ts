@@ -37,6 +37,13 @@ export function clientErrorResponse(value: unknown, protocol: 'responses' | 'mes
   const resultHeaders=new Headers(headers);resultHeaders.set('content-type','application/json');
   return Response.json(body,{status,headers:resultHeaders});
 }
+// Both native APIs wrap the worker's acknowledged text reply in one content block.
+export function normalizeAssistantText(message: Wire): Wire {
+  if (message.role !== 'assistant' || !Array.isArray(message.content) || message.content.length !== 1) return message;
+  const [part] = message.content;
+  return part.type === 'text' ? { ...message, content: part.text } : message;
+}
+
 export function validateHistory(messages: Wire[]): void {
   const pending = new Set<string>(); const seen = new Set<string>();
   for (const message of messages) {

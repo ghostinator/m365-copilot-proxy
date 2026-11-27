@@ -50,6 +50,55 @@ async function verifyBackup(directory, history) {
   return manifest;
 }
 
+function accountEntries(directory) {
+  const path = join(directory, "accounts");
+  const stat = entry(path);
+  if (stat && !stat.isDirectory()) throw new Error("Migration requires an ordinary accounts directory.");
+  return stat ? readdirSync(path) : [];
+}
+
+async function verifyCutoverRollback(directory, manifest, runtime) {
+  const cutoverOnly = "Rollback is cutover-only. The original routing policy and sole account must remain in place; recover the gateway on the host.";
+  const routing = new runtime.AccountRoutingStore(directory);
+  const source = readOptional(routing.path);
+  const { revision, policy } = routing.read();
+  const accounts = accountEntries(directory);
+  if (!source || manifest.routingDigest !== digest(source) || revision !== manifest.routingRevision
+    || accounts.length !== 1 || accounts[0] !== original) {
+    throw new Error(cutoverOnly);
+  }
+  runtime.accountDataRoot(directory, original);
+
+  const activity = join(directory, "activity.sqlite");
+  const activityFile = entry(activity);
+  if (activityFile && (!activityFile.isFile() || activityFile.nlink !== 1)) throw new Error(cutoverOnly);
+  if (activityFile) {
+    const { DatabaseSync } = await import("node:sqlite");
+    const database = new DatabaseSync(activity, { readOnly: true });
+    try {
+      database.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=1000");
+      const schema = database.prepare("PRAGMA user_version").get();
+      const attributed = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_accounts'").get();
+      if (schema.user_version !== 5 || attributed && database.prepare("SELECT 1 FROM request_accounts WHERE account_id <> ? LIMIT 1").get(original)) {
+        throw new Error(cutoverOnly);
+      }
+    } finally { database.close(); }
+  } else if (["-wal", "-shm"].some(suffix => entry(activity + suffix))) {
+    throw new Error(cutoverOnly);
+  }
+
+  const keys = runtime.proxyApiKeys.status();
+  if (!keys.required) throw new Error("Rollback would reopen keyless access. Run m365-proxy keys mode required before rolling back.");
+  const activeIds = keys.keys.filter(key => !key.revokedAt).map(key => key.id);
+  if (keys.legacyConfigured) activeIds.push("legacy");
+  const models = runtime.getAvailableModels();
+  const conflicting = activeIds.filter(id => {
+    const rule = policy.keys.find(key => key.keyId === id);
+    return !policy.migration?.keyIds.includes(id) || !Array.isArray(rule?.models)
+      || models.some(model => !rule.models.includes(model));
+  });
+  if (conflicting.length) throw new Error("Rollback would broaden access. Retire the conflicting application keys before retrying. IDs " + conflicting.join(", "));
+}
 export async function migrateAccounts(action, { dataDir, config, runtime, protect }) {
   if (!["--preview", "--apply", "--rollback"].includes(action)) throw new Error("Use accounts migrate --preview, --apply, or --rollback.");
   const data = entry(dataDir);
@@ -70,7 +119,7 @@ export async function migrateAccounts(action, { dataDir, config, runtime, protec
     const defaults = new Map(runtime.clientProfiles.snapshot().profiles.filter(profile => profile.active).map(profile => [profile.keyId, profile.defaultModel]));
     const policy = {
       version: 1,
-      accounts: [{ id: original, label: "Original account", enabled: true, identityRef: original }],
+      accounts: [{ id: original, label: "Original account", enabled: true, identityRef: accountKey }],
       defaultAccountOrder: [original],
       keys: keys.map(keyId => ({ keyId, models, accounts: [original], defaultModel: defaults.get(keyId) })),
       models: models.map(modelId => ({ modelId, accounts: [original] })),
@@ -96,6 +145,7 @@ export async function migrateAccounts(action, { dataDir, config, runtime, protec
     const oldConfig = JSON.parse(source["server.json"] ?? "{}");
     if (action === "--rollback") {
       const manifest = await verifyBackup(snapshotDir, history);
+      if (oldConfig.accountGateway === true) await verifyCutoverRollback(dataDir, manifest, runtime);
       const previous = JSON.parse(readOptional(join(snapshotDir, "server.json")) ?? "{}");
       if (previous.accountGateway === undefined) delete oldConfig.accountGateway;
       else oldConfig.accountGateway = previous.accountGateway;
@@ -107,7 +157,7 @@ export async function migrateAccounts(action, { dataDir, config, runtime, protec
 
     const { policy, accountKey, report } = await plan(source);
     const routing = new runtime.AccountRoutingStore(dataDir);
-    if (entry(snapshotDir) || entry(routing.path) || entry(join(dataDir, "accounts", original))) {
+    if (entry(snapshotDir) || entry(routing.path) || accountEntries(dataDir).length) {
       throw new Error("Migration state already exists. Preserve it and inspect the previous migration before applying again.");
     }
     const stage = mkdtempSync(join(dataDir, ".account-migration-"));
@@ -146,7 +196,10 @@ export async function migrateAccounts(action, { dataDir, config, runtime, protec
     if (runtime.readAccountBinding(worker) !== accountKey || readOptional(join(worker, "msal-cache.json")) !== source["msal-cache.json"]) {
       throw new Error("The original worker binding or cache could not be verified.");
     }
-    routing.initializeMigration(policy);
+    const baseline = routing.initializeMigration(policy);
+    writeJson(join(snapshotDir, "manifest.json"), {
+      ...manifest, routingRevision: baseline.revision, routingDigest: digest(readOptional(routing.path)),
+    });
     ensureOffline(dataDir);
     writeJson(join(dataDir, "server.json"), { ...oldConfig, accountGateway: true });
     return { ...report, mode: "account-gateway", snapshotVerified: true, historyBackupId: manifest.historyId, next: "Start the service and check /health/ready before resuming automatic restart or enrolling another account." };

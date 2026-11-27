@@ -30,9 +30,10 @@ Listening on a Tailscale or LAN address requires an API key (`M365_API_KEY` or a
 Schedule a maintenance window and start with the existing Microsoft account only.
 Use the installed launcher and the same data directory, bind address, API key
 environment and Windows identity as the service. The usual NSSM install runs as
-your own account or as LocalSystem. Run the migration with the data owner or
-LocalSystem so the private worker and backup directories remain accessible to
-the service. Keep the previous installed release available. Clear
+your own account or as LocalSystem. For a custom service identity, run migration
+as that account. For a LocalSystem service, the data owner can run migration
+because the private directories grant SYSTEM access. Keep the previous installed
+release available. Clear
 `M365_ACCOUNT_GATEWAY` in both the shell and service environment. Migration uses
 `msal-cache.json` in the data directory. It requires exactly one unambiguous
 cached tenant/object identity with a usable local token entry and at least one
@@ -83,6 +84,15 @@ it before scheduling the cutover.
    under **Settings → Account routing**. Verify that account's readiness and
    usage before assigning more applications.
 
+The account ID remains bound to the enrolled Microsoft identity. If you need to
+add a different Microsoft account, enroll it under a new ID. Disable the old
+account under **Account routing** when it should stop serving requests.
+
+While the gateway is active, the dashboard and CLI can check and stage releases.
+Activate a compatible release through host maintenance. Managed apply and
+rollback are disabled because an older launcher can start without enforcing
+gateway routing or key scopes.
+
 ### Roll back failed readiness
 
 Keep the watchdog paused. Repeat the graceful stop and SCM wait from step 2.
@@ -91,7 +101,16 @@ launcher. It verifies the snapshot and restores the saved mode in
 `server.json` while preserving current activity and application state. Start
 the service on the previous release if necessary. Wait for `/health/ready` and
 verify the original key at the same URL before removing `watchdog.pause`.
-The command keeps the snapshot, worker state and routing policy for inspection.
+Use this rollback during the initial cutover with only the original account. It refuses if the
+routing policy has changed, a second account directory exists or activity is
+attributed to a second account. Keep the gateway in place for those cases and
+recover its workers on the host. Disabling a route or revoking an account's key
+does not authorize shared legacy dashboard access to that account's history.
+
+If legacy mode would allow keyless requests, run `m365-proxy keys mode required`
+before retrying rollback. Retire any newly issued active keys that the command
+identifies. The command retains revocations, the snapshot, the worker state,
+and the original routing policy.
 A subsequent apply refuses existing migration artifacts. If apply was interrupted
 and left `account-migration.lock`, confirm the migration process and service are
 stopped before recovering the lock on the host.

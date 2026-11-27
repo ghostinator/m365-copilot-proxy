@@ -15,7 +15,7 @@ type GatewayOptions = {
   keys: Pick<ApiKeyStore, "authorize"> & Partial<Pick<ApiKeyStore, "status">>;
   routing: Pick<AccountRoutingStore, "read"> & Partial<Pick<AccountRoutingStore, "path" | "preview" | "save">>;
   affinity: Pick<AffinityStore, "lookup" | "reserve" | "acknowledge" | "close">;
-  workers: Pick<AccountWorkerClient, "start" | "status" | "run" | "close"> & Partial<Pick<AccountWorkerClient, "enrolledIds">>;
+  workers: Pick<AccountWorkerClient, "start" | "status" | "run" | "close"> & Partial<Pick<AccountWorkerClient, "enrolledIds" | "enrolledBinding">>;
 };
 
 const statusTypes: Record<number, string> = {
@@ -62,6 +62,7 @@ export class AccountGateway {
     return { ...worker, exhaustedUntilByModel: resets };
   }
   enrolledAccountIds() { return this.options.workers.enrolledIds?.() ?? []; }
+  enrolledAccountBinding(id: string) { return this.options.workers.enrolledBinding?.(id); }
   previewRouting(revision: string, policy: unknown) {
     if (!this.options.routing.preview) throw new Error("Routing changes are unavailable.");
     return this.options.routing.preview(revision, policy);

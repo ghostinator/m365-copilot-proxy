@@ -285,6 +285,7 @@ export async function main(args) {
       keys: runtime.proxyApiKeys, routing, affinity: new runtime.AffinityStore(dataDir),
       workers: new runtime.AccountWorkerClient({
         dataDir, workerPath: join(root, "bin/account-worker.mjs"), modelCatalog: runtime.modelRouteSnapshot,
+        accountBinding: id => routing.read().policy.accounts.find(account => account.id === id)?.identityRef,
       }),
     });
     runtime.registerAccountGateway(gateway);

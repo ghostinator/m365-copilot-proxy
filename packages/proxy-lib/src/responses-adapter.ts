@@ -1,6 +1,6 @@
 import { ChatCompletionRequest } from './schemas.js';
 import { adaptProtocolResponse } from './protocol-stream.js';
-import { ignoredControls, invalid, list, object, rejectFields, string, validateHistory, type ClientAdapterRequest, type Wire } from './client-adapter-types.js';
+import { ignoredControls, invalid, list, normalizeAssistantText, object, rejectFields, string, validateHistory, type ClientAdapterRequest, type Wire } from './client-adapter-types.js';
 
 export function parseResponsesRequest(value: unknown): ClientAdapterRequest {
   const input = object(value,'request');
@@ -58,6 +58,6 @@ export function parseResponsesRequest(value: unknown): ClientAdapterRequest {
     if (!['function','custom'].includes(choice.type)) invalid('Unsupported tool_choice');
     choice = {type:'function',function:{name:string(choice.name,'tool_choice name')}};
   }
-  const body = ChatCompletionRequest.parse({model:input.model,messages:turns,tools,tool_choice:choice,stream:input.stream,stream_options:{include_usage:true}});
+  const body = ChatCompletionRequest.parse({model:input.model,messages:turns.map(normalizeAssistantText),tools,tool_choice:choice,stream:input.stream,stream_options:{include_usage:true}});
   return {body,adapt:response=>adaptProtocolResponse(response,'responses',body.model,ignoredControls(input),custom)};
 }

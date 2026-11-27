@@ -139,8 +139,11 @@ one routing policy for the current URL.
    matches. Prove a disallowed transcript never reaches the other worker.
 3. Deploy as opt-in. Back up the existing configuration, preserve the public
    port and all application keys, and start with the original account as the only
-   route. Keep the previous single-account configuration as the rollback target.
-   Verify current dashboard, client, restart, and recovery flows on Windows.
+   route. Keep the previous single-account configuration for initial cutover
+   recovery. Legacy rollback requires the original routing policy and sole
+   account. If a second account has served requests, recover the gateway to
+   preserve access boundaries. Verify dashboard, client, restart and recovery
+   flows on Windows.
 4. Enroll the second account privately. Add one test key and a narrow, explicitly
    approved model rule before expanding access. Run offline fixtures first.
    Schedule any paid live verification separately with approval for that run.
