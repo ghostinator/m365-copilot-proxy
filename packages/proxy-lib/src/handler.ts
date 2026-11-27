@@ -451,6 +451,17 @@ async function handleLocked(
       const signal = !earlyStop ? opts.signal
         : opts.signal ? AbortSignal.any([opts.signal, earlyStop.signal]) : earlyStop.signal;
       let copilotStream;
+      let attemptInFlight = false;
+      function recordAttempt() {
+        opts.activity?.upstream(model);
+        workerTrace?.upstream(model);
+        attemptInFlight = true;
+      }
+      function recordFailure() {
+        opts.activity?.upstreamFailed();
+        if (attemptInFlight) workerTrace?.upstreamFailed();
+        attemptInFlight = false;
+      }
       try {
         // M365_AVOID_THROTTLING=1: wait until the account's turn bucket can
         // afford this turn (turn-budget.ts, hypotheses §37). A pi session is one
@@ -464,9 +475,9 @@ async function handleLocked(
         // The agent overrides `tone` (forces GPT-5), so tool-less requests must
         // skip it to reach the model the tone selects (e.g. Claude). See
         // ModelSession.run / docs H8.6.
-        copilotStream = await session.run(text, model, signal, useToolAgent, inputImages, waitForBudget, () => { opts.activity?.upstream(model); workerTrace?.upstream(model); }, () => { opts.activity?.upstreamFailed(); workerTrace?.upstreamFailed(); });
+        copilotStream = await session.run(text, model, signal, useToolAgent, inputImages, waitForBudget, recordAttempt, recordFailure);
       } catch (err: any) {
-        if (!(err instanceof TurnBudgetHold)) { opts.activity?.upstreamFailed(); workerTrace?.upstreamFailed(); }
+        if (!(err instanceof TurnBudgetHold)) recordFailure();
         if (err instanceof TurnBudgetHold) return { error: turnBudgetHoldResponse(err) };
         opts.activity?.diagnostic("upstream_error", err.message, err.stack);
         return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
@@ -495,8 +506,7 @@ async function handleLocked(
           fullText = copilotStream.fullText;
         }
       } catch (err: any) {
-        opts.activity?.upstreamFailed();
-        workerTrace?.upstreamFailed();
+        recordFailure();
         opts.activity?.diagnostic("upstream_error", err.message, err.stack);
         return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
       }
@@ -522,7 +532,7 @@ async function handleLocked(
       lastTurnCount = copilotStream.turnCount;
       lastMetering = copilotStream.metering;
       workerTrace?.metering(lastMetering);
-      if ((copilotStream.result && copilotStream.result.value !== "Success") || !fullText) { opts.activity?.upstreamFailed(); workerTrace?.upstreamFailed(); }
+      if ((copilotStream.result && copilotStream.result.value !== "Success") || !fullText) recordFailure();
       recordUsageObservation(requestedModel, model, lastMetering);
 
       // M365 SAYS when it throttles: the final item's result is `Throttled` /

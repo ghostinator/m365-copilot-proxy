@@ -32,6 +32,8 @@ const scripted: {
   liveFullText?: boolean;
   /** What awaitTurnBudget (M365_AVOID_THROTTLING) throws before every turn, or null to let it through. */
   budgetHold: Error | null;
+  runError?: Error;
+  reconnectBeforeRunError?: boolean;
   /** The options of every awaitTurnBudget call, in order. */
   awaitTurnBudgetCalls: Array<{ maxWaitMs?: number; signal?: AbortSignal }>;
   /** The `waitForBudget` argument of every run() call, in order (one function per call). */
@@ -48,7 +50,11 @@ vi.mock("@m365-copilot/core", async (importActual) => {
     reset() {}
     newConversation() { this.conversationId = "conv-test-2"; this.turnCount = 0; scripted.newConversations++; }
     async refreshAgent() { return false; }
-    async run(text: string, model?: string, signal?: AbortSignal, useAgent?: boolean, images: string[] = [], waitForBudget?: () => Promise<unknown>) {
+    async run(text: string, model?: string, signal?: AbortSignal, useAgent?: boolean, images: string[] = [], waitForBudget?: () => Promise<unknown>, onAttempt?: () => void, onAttemptFailure?: () => void) {
+      if (scripted.runError) {
+        if (scripted.reconnectBeforeRunError) { onAttempt?.(); onAttemptFailure?.(); }
+        throw scripted.runError;
+      }
       if (scripted.gate) await scripted.gate;
       scripted.budgetWaits.push(waitForBudget);
       scripted.models.push(model ?? "");
@@ -104,6 +110,27 @@ const servedBy: number[] = [];
 
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
 const { resetAgentRoutes, resetPriorityAccessState, TurnBudgetHold } = await import("@m365-copilot/core");
+
+it.each([false, true])("counts only started upstream attempts when authentication fails (reconnect: %s)", async reconnect => {
+  const upstream = vi.fn();
+  const upstreamFailed = vi.fn();
+  const pool = new SessionPool();
+  scripted.runError = new Error("Bound Microsoft account sign-in required");
+  scripted.reconnectBeforeRunError = reconnect;
+  try {
+    const body = ChatCompletionRequest.parse({ model: "gpt-5.5", messages: [{ role: "user", content: "fixture" }] });
+    const response = await handleChatCompletion(body, pool, {
+      workerTrace: { upstream, upstreamFailed, result() {}, assistant() {}, metering() {}, exhaustion() {}, released() {} },
+    });
+    expect(response.status).toBe(502);
+    expect(upstream).toHaveBeenCalledTimes(reconnect ? 1 : 0);
+    expect(upstreamFailed).toHaveBeenCalledTimes(reconnect ? 1 : 0);
+  } finally {
+    scripted.runError = undefined;
+    scripted.reconnectBeforeRunError = undefined;
+    pool.close();
+  }
+});
 
 // The proxy remembers a priority-access wall for the process (until the reset);
 // don't let one test's refusal 429 the next test's Opus request.

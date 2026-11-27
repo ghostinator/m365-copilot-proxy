@@ -645,8 +645,9 @@ export async function getTokenForScope(scopes: string[]): Promise<string | null>
       saveCache(app);
       return result.accessToken;
     } catch (err: any) {
-      if (err.name === "StatePersistenceError") throw err;
-      if (boundAccountKey !== undefined) boundSignInRequired();
+      if (err instanceof BoundAccountError || err.name === "StatePersistenceError") throw err;
+      // A secondary scope can be unavailable while the enrolled chat account is still valid.
+      if (boundAccountKey !== undefined) return null;
       log.info(`getTokenForScope: silent failed (${err.message}), trying browser login`);
     }
   }

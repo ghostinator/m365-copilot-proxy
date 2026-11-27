@@ -13,7 +13,7 @@ export {
   startAuthenticationMaintenance,
 } from "./auth.js";
 
-export { CONFIG_DIR, atomicWritePrivate, statePaths } from "./storage.js";
+export { CONFIG_DIR, atomicWritePrivate, statePaths, withLoginLock } from "./storage.js";
 export { abortable, positiveInt, boundedBytes, requestSignal } from "./limits.js";
 export { ModelRouteReloadError } from "./model-routes.js";
 

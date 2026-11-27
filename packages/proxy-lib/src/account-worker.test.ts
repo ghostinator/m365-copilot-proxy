@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AccountWorkerClient } from "./account-worker.js";
+import { AccountWorkerClient, withAccountEnrollment } from "./account-worker.js";
 
 let dir: string;
 let workers: AccountWorkerClient;
@@ -61,6 +62,26 @@ afterEach(async () => {
 });
 
 describe("account workers", () => {
+  it("recovers a stale enrollment lock and rejects a live lock", async () => {
+    const directory = join(dir, "accounts", "alpha");
+    const path = join(directory, ".enrollment.login-lock");
+    writeFileSync(path, String(process.pid));
+    await expect(withAccountEnrollment(directory, async () => {})).rejects.toThrow(/in use/);
+    const exited = spawnSync(process.execPath, ["-e", ""], { windowsHide: true });
+    expect(exited.status).toBe(0);
+    writeFileSync(path, String(exited.pid));
+    await expect(withAccountEnrollment(directory, async () => "enrolled")).resolves.toBe("enrolled");
+    expect(() => readFileSync(path)).toThrow(/ENOENT/);
+  });
+
+  it("refuses to open an enrollment profile with a redirected nested Default directory", async () => {
+    const directory = join(dir, "accounts", "alpha");
+    const profile = join(directory, "browser-profile");
+    mkdirSync(profile);
+    symlinkSync(join(dir, "accounts", "beta"), join(profile, "Default"), process.platform === "win32" ? "junction" : "dir");
+    await expect(withAccountEnrollment(directory, async () => "must not open")).rejects.toThrow(/profile/);
+  });
+
   it("rejects a mismatched launch and keeps sign-in failures isolated", async () => {
     expect(await workers.start("alpha")).toEqual({ state: "ready" });
     expect(await workers.start("wrong")).toEqual({ state: "sign-in-required" });

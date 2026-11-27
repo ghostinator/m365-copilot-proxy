@@ -53,3 +53,28 @@ it('rejects a switched token after a successful bound silent refresh', async () 
     expect(auth.authenticationAccountKey()).toBeNull();
   } finally { scripted.oid = 'offline-user'; }
 });
+
+it('keeps bound chat readiness when a secondary scope fails silently', async () => {
+  vi.stubEnv('M365_DATA_DIR', mkdtempSync(join(tmpdir(), 'm365-secondary-scope-')));
+  vi.stubEnv('M365_CACHE_FILE', '');
+  vi.stubEnv('M365_SECRETS_FILE', '');
+  vi.resetModules();
+  const { createHash } = await import('node:crypto');
+  const binding = createHash('sha256').update(JSON.stringify(['offline-tenant', 'offline-user'])).digest('hex');
+  vi.stubEnv('M365_BOUND_ACCOUNT_KEY', binding);
+  const auth = await import('./auth.js');
+  scripted.exp = Math.floor(Date.now() / 1000) + 3600;
+  await auth.getToken();
+  const ready = auth.authenticationStatus();
+  expect(ready.status).toBe('ready');
+  scripted.fail = true;
+  try {
+    await expect(auth.getTokenForScope(['offline-secondary-scope'])).resolves.toBeNull();
+    expect(auth.authenticationAccountKey()).toBe(binding);
+    expect(auth.authenticationStatus()).toEqual(ready);
+  } finally { scripted.fail = false; }
+  await auth.getToken();
+  expect(auth.authenticationStatus()).toEqual(ready);
+  await expect(auth.getTokenForScope(['offline-secondary-scope'])).rejects.toBeInstanceOf(auth.BoundAccountError);
+  expect(auth.authenticationStatus().status).toBe('auth_required');
+});

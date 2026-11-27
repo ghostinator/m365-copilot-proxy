@@ -3,7 +3,7 @@ import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getAvailableModels, getScenarioForModel, getToneForModel, requestUsesAgent } from "@m365-copilot/core";
+import { getAvailableModels, getScenarioForModel, getToneForModel, requestUsesAgent, withLoginLock } from "@m365-copilot/core";
 import type { z } from "zod/v4";
 import { modelCapabilities } from "./http-policy.js";
 import type { WorkerAvailability } from "./account-routing-policy.js";
@@ -82,6 +82,24 @@ export function readAccountBinding(root: string): string {
     throw new Error("Invalid Microsoft account binding");
   }
   return value.accountKey;
+}
+
+export function withAccountEnrollment<T>(directory: string, enroll: () => Promise<T>): Promise<T> {
+  return withLoginLock(join(directory, ".enrollment"), async () => {
+    const paths = [join(directory, "browser-profile")];
+    let count = 0;
+    while (paths.length) {
+      const path = paths.pop()!;
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))) {
+        throw new Error("Invalid account enrollment profile entry");
+      }
+      if (++count > 250_000) throw new Error("Account enrollment profile is too large to verify");
+      if (stat.isDirectory()) for (const name of readdirSync(path)) paths.push(join(path, name));
+    }
+    return enroll();
+  });
 }
 
 const PRIVATE_ENV = /^(?:M365_(?:DATA_DIR|BOUND_ACCOUNT_KEY|CACHE_FILE|SECRETS_FILE|BROWSER_PROFILE|LOG_FILE|FRAME_DIR|FRAMING_FILE|API_KEY(?:_.*)?|ENABLE_INTERACTIVE_APPROVAL|INTERACTIVE_TIMEOUT_MS|NO_INTERACTIVE|ALLOWED_.*|DASHBOARD_.*|OPUS_FALLBACK_MODEL|SONNET_FALLBACK_MODEL|SUPERVISOR_PID)|NODE_OPTIONS)$/i;

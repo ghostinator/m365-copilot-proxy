@@ -25,28 +25,37 @@ export function atomicWritePrivate(path: string, contents: string): void {
 let browserQueue: Promise<unknown> = Promise.resolve();
 /** Serialize browser scopes, and refuse a profile already owned by another process. */
 export function withBrowserProfile<T>(profile: string, operation: () => Promise<T>): Promise<T> {
-  const next = browserQueue.catch(() => {}).then(async () => {
-    mkdirSync(dirname(profile), { recursive: true, mode: 0o700 });
-    const lock = `${profile}.login-lock`;
-    let fd: number;
-    try {
-      fd = openSync(lock, "wx", 0o600);
-    } catch (error: any) {
-      if (error.code !== "EEXIST") throw error;
-      const owner = Number(readFileSync(lock, "utf8"));
-      let alive = true;
-      try { process.kill(owner, 0); } catch (e: any) { if (e.code === "ESRCH") alive = false; }
-      if (alive || !Number.isInteger(owner) || owner <= 0) throw new Error("The M365 browser profile is in use. Close the other login/proxy and retry.");
-      rmSync(lock);
-      fd = openSync(lock, "wx", 0o600);
-    }
-    try {
-      writeFileSync(fd, String(process.pid));
-      return await operation();
-    } finally { closeSync(fd); rmSync(lock, { force: true }); }
-  });
+  const next = browserQueue.catch(() => {}).then(() => withLoginLock(profile, operation));
   browserQueue = next;
   return next;
+}
+
+export async function withLoginLock<T>(ownerPath: string, operation: () => Promise<T>): Promise<T> {
+  mkdirSync(dirname(ownerPath), { recursive: true, mode: 0o700 });
+  const lock = `${ownerPath}.login-lock`;
+  let fd: number;
+  try {
+    fd = openSync(lock, "wx", 0o600);
+  } catch (error: any) {
+    if (error.code !== "EEXIST") throw error;
+    const owner = Number(readFileSync(lock, "utf8"));
+    if (!Number.isSafeInteger(owner) || owner <= 0) throw new Error("The M365 login lock is in use. Close the other login/proxy and retry.");
+    let alive = true;
+    try { process.kill(owner, 0); } catch (e: any) { if (e.code === "ESRCH") alive = false; }
+    if (alive) throw new Error("The M365 login lock is in use. Close the other login/proxy and retry.");
+    const recovery = `${lock}.reclaim`;
+    const reclaim = openSync(recovery, "wx", 0o600);
+    try {
+      // Serialize stale-lock reclamation so another process cannot unlink a fresh lock.
+      if (Number(readFileSync(lock, "utf8")) !== owner) throw new Error("The M365 login lock is in use. Close the other login/proxy and retry.");
+      rmSync(lock);
+      fd = openSync(lock, "wx", 0o600);
+    } finally { closeSync(reclaim); rmSync(recovery, { force: true }); }
+  }
+  try {
+    writeFileSync(fd, String(process.pid));
+    return await operation();
+  } finally { closeSync(fd); rmSync(lock, { force: true }); }
 }
 
 export function statePaths() {
