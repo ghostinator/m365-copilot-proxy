@@ -1,5 +1,6 @@
 import { clientAuthorization, proxyApiKeys, type ApiKeyStore } from "./api-keys.js";
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { authenticationStatus, boundedBytes, requestSignal, getToneForModel, positiveInt } from "@m365-copilot/core";
 
 export async function readJsonBody(body: ReadableStream<Uint8Array> | null, length?: string | null, signal?: AbortSignal): Promise<unknown> {
@@ -37,19 +38,55 @@ function hostAllowed(hostname: string): boolean {
   return allowed.includes("*") || allowed.includes(hostname.toLowerCase()); // "*" disables the Host check (keyless LAN use)
 }
 
-export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys): Response | null {
-  if (!hostAllowed(new URL(req.url).hostname)) {
+const DASHBOARD_READ_PATHS = new Set([
+  "/v1/proxy/status", "/v1/proxy/model-info", "/v1/proxy/storage-history", "/v1/proxy/checks",
+]);
+const OPERATOR_PATH = "/v1/proxy/operator";
+
+function canonicalAddress(address: string): string | undefined {
+  if (!isIP(address) || address.includes("%")) return undefined;
+  const ipv6 = address.includes(":") ? address : "::ffff:" + address;
+  return new URL(`http://[${ipv6}]`).hostname;
+}
+
+function dashboardReadIps(): string[] {
+  const value = process.env.M365_DASHBOARD_READ_IPS?.trim();
+  if (!value) return [];
+  return value.split(",").map(address => {
+    const canonical = canonicalAddress(address.trim());
+    if (!canonical) throw new Error("M365_DASHBOARD_READ_IPS must be a comma-separated list of exact IP addresses.");
+    return canonical;
+  });
+}
+
+export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remoteAddress?: string): Response | null {
+  const { hostname, pathname } = new URL(req.url);
+  let allowlisted: boolean;
+  try {
+    const allowedIps = dashboardReadIps();
+    const peer = remoteAddress && allowedIps.length ? canonicalAddress(remoteAddress) : undefined;
+    allowlisted = peer !== undefined && allowedIps.includes(peer);
+  } catch {
+    return Response.json({ error: { type: "configuration_error", message: "Dashboard IP allowlist configuration is invalid" } }, { status: 503 });
+  }
+  const dashboardRead = allowlisted && req.method === "GET" && DASHBOARD_READ_PATHS.has(pathname);
+  if (!hostAllowed(hostname)) {
     let keyless = false;
     try { keyless = keys.authorize(new Headers()).allowed; } catch { /* key configuration errors are reported below */ }
-    if (keyless) return Response.json({ error: { type: "misdirected_request", message: "Unrecognised Host header. Add this name to M365_ALLOWED_HOSTS, or require an API key." } }, { status: 421 });
+    if (keyless || dashboardRead) return Response.json({ error: { type: "misdirected_request", message: "Unrecognised Host header. Add this name to M365_ALLOWED_HOSTS, or require an API key." } }, { status: 421 });
   }
   if (req.headers.has("origin") && !corsHeaders(req)["Access-Control-Allow-Origin"]) return Response.json({ error: { type: "forbidden_origin", message: "This browser origin is not allowed" } }, { status: 403 });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
-  if (!new URL(req.url).pathname.startsWith("/v1/")) return null;
-  if (req.method === "GET" && /^\/v1\/proxy\/download\/[A-Za-z0-9_-]{43}$/.test(new URL(req.url).pathname)) return null; // One-use, expiring download capability is checked by its handler.
-  if (new URL(req.url).pathname === "/v1/proxy/operator") return null; // Dedicated operator grant is checked by this route.
+  if (!pathname.startsWith("/v1/")) return null;
+  if (req.method === "GET" && /^\/v1\/proxy\/download\/[A-Za-z0-9_-]{43}$/.test(pathname)) return null; // One-use, expiring download capability is checked by its handler.
+  const requiresApplication = allowlisted && (pathname === OPERATOR_PATH || (req.method !== "GET" && req.method !== "HEAD"));
+  if (pathname === OPERATOR_PATH && !requiresApplication) return null; // Dedicated operator grant is checked by this route.
   try {
-    if (!keys.authorize(req.headers).allowed) return Response.json({ error: { type: "authentication_error", message: "A valid proxy bearer token is required" } }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+    const access = keys.authorize(req.headers);
+    if (requiresApplication && !access.application) return Response.json({
+      error: { type: "authentication_error", message: "This address requires a valid proxy API key for actions. In the dashboard, connect your key under Settings → Connection." },
+    }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+    if (!dashboardRead && !access.allowed) return Response.json({ error: { type: "authentication_error", message: "A valid proxy bearer token is required" } }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
   } catch { return Response.json({ error: { type: "key_configuration_error", message: "Application key configuration is unavailable" } }, { status: 503 }); }
 
   return null;
@@ -60,6 +97,7 @@ export function callerIdentity(headers: Headers): string {
 }
 
 export function validateBind(host: string, keys: ApiKeyStore = proxyApiKeys): void {
+  dashboardReadIps();
   if (!host || /[\s/'";]/.test(host)) throw new Error("Invalid bind host");
   if (!isLoopbackHost(host) && !keys.status().required && process.env.M365_ALLOW_KEYLESS_BIND !== "1")
     throw new Error(`Refusing to listen on ${host} without an API key: anyone who can reach it would spend your Copilot licence. Set M365_API_KEY (or require an application key), or set M365_ALLOW_KEYLESS_BIND=1 to accept the risk.`);

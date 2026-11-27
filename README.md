@@ -92,7 +92,7 @@ legacy account directory stays `~/.config/opencode-m365` across upgrades.
 
 API keys are optional on loopback by default. A network listener requires a key
 unless you explicitly allow keyless binding with `M365_ALLOW_KEYLESS_BIND=1`.
-See [application keys](docs/api-keys.md).
+See [application keys](docs/api-keys.md), including the dashboard read allowlist for trusted peers.
 When authentication is required, enter a valid key under **Settings → Connection**;
 the page holds it only in memory. Dashboard polling and
 local health/model-list checks do not start chats. Capability checks run only

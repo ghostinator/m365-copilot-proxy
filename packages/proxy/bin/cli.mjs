@@ -4,6 +4,7 @@ import { serviceController } from "./service-host.mjs";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { isIP } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,12 @@ function settings() {
   if (config.metricsEnabled !== undefined && typeof config.metricsEnabled !== "boolean") throw new Error("server.json metricsEnabled must be a boolean");
   if (process.env.M365_METRICS === undefined && config.metricsEnabled === true) process.env.M365_METRICS = "1";
   if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || !config.allowedOrigins.every(v => typeof v === "string" && /^https?:\/\//.test(v)))) throw new Error("server.json allowedOrigins must be an array of HTTP(S) origins");
+  if (config.dashboardReadIps !== undefined) {
+    if (!Array.isArray(config.dashboardReadIps) || !config.dashboardReadIps.every(address => typeof address === "string" && isIP(address) && !address.includes("%"))) {
+      throw new Error("server.json dashboardReadIps must be an array of exact IP addresses");
+    }
+    process.env.M365_DASHBOARD_READ_IPS ??= config.dashboardReadIps.join(",");
+  }
   if (config.apiKey && !process.env.M365_API_KEY) process.env.M365_API_KEY = config.apiKey;
   if (config.allowedOrigins && !process.env.M365_ALLOWED_ORIGINS) process.env.M365_ALLOWED_ORIGINS = config.allowedOrigins.join(",");
   return { host, port };

@@ -124,11 +124,11 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   activity.sources.backups.start();
   activity.sources.storageHistory.start();
 
-  async function fetch(req: Request, trace?: RequestTrace | null): Promise<Response> {
+  async function fetch(req: Request, trace: RequestTrace | null, remoteAddress?: string): Promise<Response> {
     const { pathname } = new URL(req.url);
     const method = req.method.toUpperCase();
 
-    const gate = requestGate(req);
+    const gate = requestGate(req, proxyApiKeys, remoteAddress);
     if (gate) return withCors(await clientErrorForRequest(req, gate), req);
     if (pathname.startsWith("/v1/proxy/download/")) return historyDownloads.consume(req);
     if (pathname === "/v1/proxy/operator") return operatorAction(req, activity);
@@ -176,7 +176,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
 
   return { async fetch(req, connection) {
     const finish = activity.begin(req.method.toUpperCase(), new URL(req.url).pathname, (req.headers.get("x-m365-check") === "1" || new URL(req.url).pathname === "/v1/proxy/model-check"), connection?.remoteAddress, req.headers.get("user-agent") ?? undefined);
-    try { const raw = await fetch(req, finish); if (raw.status >= 400) finish?.errorBody(await raw.clone().text()); const response = trackHttpResponse(raw, finish); response.headers.set("X-M365-Proxy-Instance", activity.instance.id); response.headers.set("X-M365-Proxy-Version", activity.instance.version); return response; }
+    try { const raw = await fetch(req, finish, connection?.remoteAddress); if (raw.status >= 400) finish?.errorBody(await raw.clone().text()); const response = trackHttpResponse(raw, finish); response.headers.set("X-M365-Proxy-Instance", activity.instance.id); response.headers.set("X-M365-Proxy-Version", activity.instance.version); return response; }
     catch (error) { finish?.(500); throw error; }
   }, close: () => { pool.close(); activity.sources.close(); } };
 }

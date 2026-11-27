@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:net";
+import { request as httpRequest } from "node:http";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,10 +18,11 @@ async function statusJson(response) {
   assert(response.ok && text.length > 0, `Expected status JSON from ${response.url}; HTTP ${response.status}, ${text.length} bytes`);
   return JSON.parse(text);
 }
-async function start(authenticated, extra = {}) {
+async function start(authenticated, extra = {}, dashboardReadIps) {
   const reserve = createServer(); await new Promise(r => reserve.listen(0, "127.0.0.1", r));
   const port = reserve.address().port; await new Promise(r => reserve.close(r));
   const dir = mkdtempSync(join(tmpdir(), "m365-startup-"));
+  if (dashboardReadIps) writeFileSync(join(dir, "server.json"), JSON.stringify({ dashboardReadIps }));
   const customRoute = authenticated && !extra.M365_API_KEY;
   if (customRoute) {
     writeFileSync(join(dir, "model-routes.json"), JSON.stringify({ version: 1, routes: [
@@ -289,6 +291,27 @@ async function start(authenticated, extra = {}) {
       console.log('PASS: actual SDK JSON/SSE through standalone Responses/Messages, x-api-key, malformed/oversized bodies');
     }
     console.log(`PASS: offline ${mode} chat activity and streaming lifecycle`);
+    if (dashboardReadIps) {
+      stage = "dashboard socket allowlist";
+      const fromSocket = (path, localAddress, options = {}) => new Promise((resolve, reject) => {
+        const req = httpRequest(base + path, { ...options, localAddress }, res => {
+          res.resume();
+          res.once("end", () => resolve(res.statusCode));
+        });
+        req.setTimeout(8000, () => req.destroy(new Error("Socket allowlist request timed out")));
+        req.once("error", reject);
+        req.end();
+      });
+      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2"), 200);
+      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.1", {
+        headers: { "x-forwarded-for": "127.0.0.2", forwarded: "for=127.0.0.2", "x-real-ip": "127.0.0.2" },
+      }), 401);
+      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2", { headers: { host: "rebound.invalid" } }), 421);
+      assert.equal(await fromSocket("/v1/models", "127.0.0.2"), 401);
+      assert.equal(await fromSocket("/v1/proxy/model-check", "127.0.0.2", { method: "POST" }), 401);
+      assert.equal(await fromSocket("/v1/proxy/operator", "127.0.0.2", { method: "POST", headers: { origin: base } }), 401);
+      console.log("PASS: standalone dashboard socket allowlist and forwarded-header rejection");
+    }
     const instance = JSON.parse(readFileSync(join(dir, "instance.json"), "utf8"));
     writeFileSync(join(dir, `shutdown-${instance.nonce}`), "stop");
     assert.notEqual(await Promise.race([exit, delay(10_000).then(() => "timeout")]), "timeout", logs);
@@ -306,7 +329,7 @@ async function start(authenticated, extra = {}) {
 }
 await start(false);
 await start(true, { M365_API_KEY: "" });
-await start(true, { M365_API_KEY: "offline-test-key" });
+await start(true, { M365_API_KEY: "offline-test-key" }, ["127.0.0.2"]);
 await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "throttled" });
 await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "reconnect" });
 await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "hold" });
