@@ -110,8 +110,10 @@ The match is `new`, `pinned`, `ambiguous`, or `unbound-continuation`.
   transport failure cannot trigger cross-account replay. Use the existing
   acknowledged transcript and tool-schema semantics for full-history lookups.
   Apply the migration exception only to existing keys exclusively pinned to
-  the original account. An explicit fresh request requires a new conversation
-  ID if a prior ID exists, including for transcript-based clients.
+  the original account. An explicit fresh request requires an unused ID and
+  clean history. An unknown ID without recognized history needs the fresh flag
+  or the migration exception. Match extensions through the latest acknowledged
+  assistant reply and preserve exact pending retries on their assigned account.
 - [ ] **Rerun the affinity and session-pool tests and commit**
   `feat(proxy): persist account affinity for conversations`.
 

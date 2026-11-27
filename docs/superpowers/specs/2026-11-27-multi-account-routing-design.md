@@ -75,9 +75,11 @@ one routing policy for the current URL.
   timestamps. Keep the index across gateway restarts. If a worker restarts, a
   supported client can replay its full history to the same account. A recognized
   continuation with a missing, ambiguous, disabled, or unauthorized route
-  receives a clear error. An explicit fresh conversation can be routed independently.
-  If a client presents prior assistant or tool turns and there is no established
-  route, require an explicit fresh-conversation choice before sending that history.
+  receives a clear error. A fresh conversation can select an account independently.
+  Use an unused explicit ID and a clean history when starting fresh. A request
+  with assistant or tool history needs evidence that pins it to the same account.
+  An exact retry after an abort keeps its assignment. Extending a transcript
+  requires proof of the latest assistant reply.
 - At migration, preserve full-history requests from existing keys that stay
   pinned exclusively to the original account. This exception only permits the
   original account and still checks model policy. Permanently turn it off for a
