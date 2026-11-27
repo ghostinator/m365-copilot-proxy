@@ -134,6 +134,7 @@ type Launch = {
   pending: Map<string, Pending>;
   exited: Promise<void>;
   intentional: boolean;
+  stale: boolean;
 };
 // IPC comes solely from the inherited process handle, and each frame must match its launch and request.
 type Frame = { version: number; nonce: string; type: string; requestId?: string; [key: string]: any };
@@ -173,7 +174,8 @@ export class AccountWorkerClient {
     }
     if (worker.availability.state === "ready" && (this.options.modelFingerprint ?? accountModelFingerprint)() !== launch.fingerprint) {
       worker.availability = { state: "unavailable" };
-      launch.child.kill();
+      launch.stale = true;
+      if (!launch.pending.size) launch.child.kill();
     }
     return structuredClone(worker.availability);
   }
@@ -186,7 +188,10 @@ export class AccountWorkerClient {
       this.workers.set(accountId, worker);
     }
     if (worker.retry || worker.availability.state === "sign-in-required") return this.status(accountId);
-    if (worker.active) return worker.availability.state === "ready" ? this.status(accountId) : worker.active.ready;
+    if (worker.active) {
+      if (worker.active.stale || worker.availability.state === "ready") return this.status(accountId);
+      return worker.active.ready;
+    }
     let directory: string;
     let binding: string;
     try {
@@ -210,7 +215,7 @@ export class AccountWorkerClient {
     const child = fork(this.options.workerPath, [], forkOptions);
     const { promise: ready, resolve: resolveReady } = Promise.withResolvers<WorkerAvailability>();
     const { promise: exited, resolve: resolveExit } = Promise.withResolvers<void>();
-    const launch = { child, nonce: randomUUID(), binding, fingerprint, ready, resolveReady, exited, pending: new Map(), intentional: false };
+    const launch = { child, nonce: randomUUID(), binding, fingerprint, ready, resolveReady, exited, pending: new Map(), intentional: false, stale: false };
     worker.active = launch;
     const runtime = worker;
     const startup = setTimeout(() => child.kill(), START_TIMEOUT);
@@ -272,11 +277,6 @@ export class AccountWorkerClient {
     const worker = this.workers.get(accountId);
     const launch = worker?.active;
     if (!worker || !launch || this.status(accountId).state !== "ready") throw unavailable();
-    if ((this.options.modelFingerprint ?? accountModelFingerprint)() !== launch.fingerprint) {
-      worker.availability = { state: "unavailable" };
-      launch.child.kill();
-      throw unavailable();
-    }
     const { requestId, keyId, assignmentId, body } = request;
     if (!requestId || launch.pending.has(requestId)) throw new Error("Invalid or active worker request ID");
     const { promise: reply, resolve, reject } = Promise.withResolvers<WorkerReply>();
@@ -349,6 +349,7 @@ export class AccountWorkerClient {
           if (!sentHeaders) reject(cancelled ? signal?.reason ?? new DOMException("Worker request cancelled", "AbortError") : unavailable());
           if (!cancelled && !streamFailed) controller.close();
           finish(result);
+          if (launch.stale && !launch.pending.size && !this.closing) launch.child.kill();
         } else if (frame.type === "error" && !cancelled) {
           streamFailed = true;
           controller.error(unavailable());

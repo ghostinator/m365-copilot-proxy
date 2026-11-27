@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { handleCompletionRequest, incomingRequestBody, type RequestTrace } from '@m365-copilot/proxy-lib';
+import { handleCompletionRequest, incomingRequestBody, normalizeCompletionUrl, type RequestTrace } from '@m365-copilot/proxy-lib';
 import { pool } from './server-pool';
 
 export function handleClientApiEvent(req: IncomingMessage, res: ServerResponse, activity?: RequestTrace): Promise<Response> {
@@ -16,5 +16,6 @@ export function handleClientApiEvent(req: IncomingMessage, res: ServerResponse, 
   const init: RequestInit & { duplex: 'half' } = {
     method: 'POST', headers, body: incomingRequestBody(req), signal: controller.signal, duplex: 'half',
   };
-  return handleCompletionRequest(new Request(new URL(req.url ?? '/', 'http://proxy.local'), init), pool, activity);
+  const url = normalizeCompletionUrl(new URL(req.url ?? '/', 'http://proxy.local'));
+  return handleCompletionRequest(new Request(url, init), pool, activity);
 }

@@ -140,8 +140,10 @@ export class AccountGateway {
         requestId: trace?.id ?? randomUUID(), keyId, assignmentId: assignment.id, body,
       }, signal);
       workerBody = reply.body;
+      let allowanceExhausted = false;
       const finished = reply.completion.then(info => {
         if (info.model === model) {
+          allowanceExhausted = info.status === 429 && info.quota?.exhaustedUntil !== undefined;
           for (let i = 0; i < info.upstreamAttempts; i++) trace?.upstream(model);
           for (let i = 0; i < info.upstreamFailures; i++) trace?.upstreamFailed();
           if (info.status < 300 && info.assistantFingerprint && !signal.aborted) {
@@ -156,7 +158,10 @@ export class AccountGateway {
         await boundedBytes(new Response(workerBody), 64 * 1024, signal).catch(() => {});
         await finished;
         const retryAfter = reply.headers.get("retry-after");
-        if (reply.status === 429) return adaptError(gatewayError(429, "The allowance for the requested model is exhausted.", /^\d{1,9}$/.test(retryAfter ?? "") ? Number(retryAfter) : undefined));
+        if (reply.status === 429) {
+          const message = allowanceExhausted ? "The allowance for the requested model is exhausted." : "The upstream service is rate limiting requests. Retry later.";
+          return adaptError(gatewayError(429, message, /^\d{1,9}$/.test(retryAfter ?? "") ? Number(retryAfter) : undefined));
+        }
         if (reply.status >= 500 || reply.status === 401 || reply.status === 403) return adaptError(unavailable());
         return adaptError(gatewayError(400, "The account worker rejected the request."));
       }

@@ -1,13 +1,15 @@
 /** Share the exact origin and API-key policy used by the embeddable app. */
-import { accountGateway, corsHeaders, requestGate, httpActivity, proxyApiKeys, drainingResponse, clientErrorForRequest } from "@m365-copilot/proxy-lib";
+import { accountGateway, corsHeaders, requestGate, httpActivity, proxyApiKeys, drainingResponse, clientErrorForRequest, normalizeCompletionUrl } from "@m365-copilot/proxy-lib";
 
 export default defineEventHandler(async (event) => {
   const remoteAddress = event.node.req.socket.remoteAddress;
-  const request = new Request(getRequestURL(event), { method: event.method, headers: getRequestHeaders(event) as HeadersInit });
+  const url = normalizeCompletionUrl(getRequestURL(event));
+  const { pathname } = url;
+  const request = new Request(url, { method: event.method, headers: getRequestHeaders(event) as HeadersInit });
   setResponseHeader(event, "X-M365-Proxy-Instance", httpActivity.instance.id);
   setResponseHeader(event, "X-M365-Proxy-Version", httpActivity.instance.version);
   const gateway = accountGateway();
-  const finish = httpActivity.begin(request.method, new URL(request.url).pathname, (!gateway && request.headers.get("x-m365-check") === "1" || new URL(request.url).pathname === "/v1/proxy/model-check"), remoteAddress, request.headers.get("user-agent") ?? undefined);
+  const finish = httpActivity.begin(request.method, pathname, (!gateway && request.headers.get("x-m365-check") === "1" || pathname === "/v1/proxy/model-check"), remoteAddress, request.headers.get("user-agent") ?? undefined);
   event.context.proxyActivity = finish;
   if (finish) {
     setResponseHeader(event, "X-M365-Request-Id", finish.id);
@@ -27,9 +29,9 @@ export default defineEventHandler(async (event) => {
   }
   for (const [key, value] of Object.entries(corsHeaders(request))) setResponseHeader(event, key, value);
   const gate = requestGate(request, proxyApiKeys, remoteAddress) ?? drainingResponse(request);
-  if (!gate && new URL(request.url).pathname !== "/v1/proxy/operator" && !new URL(request.url).pathname.startsWith("/v1/proxy/download/")) {
+  if (!gate && pathname !== "/v1/proxy/operator" && !pathname.startsWith("/v1/proxy/download/")) {
     const access = gateway ? gateway.authorize(request.headers) : proxyApiKeys.authorize(request.headers).application;
-    if (access instanceof Response && new URL(request.url).pathname.startsWith("/v1/")) return clientErrorForRequest(request, access);
+    if (access instanceof Response && pathname.startsWith("/v1/")) return clientErrorForRequest(request, access);
     finish?.applicationKey(access instanceof Response ? null : access);
   }
   return gate ? await clientErrorForRequest(request, gate) : undefined;

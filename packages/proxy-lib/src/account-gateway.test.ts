@@ -129,6 +129,24 @@ describe("account gateway", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("distinguishes worker throttling from a verified allowance wall", async () => {
+    const { send, run, states } = fixture();
+    const privateError = Response.json({ error: { message: "Private account identifier" } }, { status: 429, headers: { "Retry-After": "7" } });
+    run.mockResolvedValueOnce({
+      status: 429, headers: privateError.headers, body: privateError.body!,
+      completion: Promise.resolve({ status: 429, model: MODEL, upstreamAttempts: 1, upstreamFailures: 1 }),
+    });
+    const throttle = await send(chat, opener);
+    expect(throttle.status).toBe(429);
+    expect(throttle.headers.get("Retry-After")).toBe("7");
+    expect((await throttle.json()).error.message).not.toMatch(/allowance|private account/i);
+    for (const id of ["a", "b"]) states.set(id, { state: "ready", exhaustedUntilByModel: { [MODEL]: null } });
+    const allowance = await send(chat, { messages: [{ role: "user", content: "another conversion" }] });
+    expect(allowance.status).toBe(429);
+    expect((await allowance.json()).error.message).toMatch(/allowance/i);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("rechecks the current policy after a queued turn is admitted", async () => {
     const { send, run, routing, policy } = fixture();
     const calls = { chunk: false, cancel: false };
@@ -167,6 +185,17 @@ describe("account gateway", () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0][0]).toBe("a");
     expect(Object.keys(run.mock.calls[0][1]).sort()).toEqual(["assignmentId", "body", "keyId", "requestId"]);
+  });
+
+  it("uses the Messages protocol for trailing-slash requests in the framework-free app", async () => {
+    const { send, run } = fixture();
+    const unauthorized = await send("/v1/messages/", opener, { Authorization: "" });
+    expect(unauthorized.status).toBe(401);
+    expect((await unauthorized.json()).type).toBe("error");
+    const reply = await send("/v1/messages/?ignored=1", { ...opener, max_tokens: 100 });
+    expect(reply.status).toBe(200);
+    expect((await reply.json()).type).toBe("message");
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("filters model listings without disclosing worker health and blocks legacy model checks", async () => {

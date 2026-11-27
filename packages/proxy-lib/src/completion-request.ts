@@ -11,6 +11,16 @@ import { ClientRequestError, clientErrorResponse } from './client-adapter-types.
 
 export const COMPLETION_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages'];
 
+/** Match Nitro's single trailing-slash alias before HTTP policy or adapter selection. */
+export function normalizeCompletionUrl(url: URL): URL {
+  const path = url.pathname;
+  if (path.endsWith('/')) {
+    const canonical = path.slice(0, -1);
+    if (COMPLETION_PATHS.includes(canonical) || canonical === '/v1/proxy/model-check') url.pathname = canonical;
+  }
+  return url;
+}
+
 export async function clientErrorForRequest(request: Request, response: Response): Promise<Response> {
   if (new URL(request.url).pathname !== '/v1/messages' || response.status < 400) return response;
   const headers = new Headers(response.headers);

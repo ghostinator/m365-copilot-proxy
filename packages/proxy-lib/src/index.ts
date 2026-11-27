@@ -23,8 +23,8 @@ import { accountGateway, gatewayError, type AccountGateway } from "./account-gat
 export { accountGateway, AccountGateway, registerAccountGateway } from "./account-gateway.js";
 export { AccountRoutingStore } from "./account-routing-policy.js";
 export { AffinityStore } from "./account-affinity.js";
-import { COMPLETION_PATHS, handleCompletionRequest, clientErrorForRequest } from './completion-request.js';
-export { handleCompletionRequest, clientErrorForRequest } from './completion-request.js';
+import { COMPLETION_PATHS, handleCompletionRequest, clientErrorForRequest, normalizeCompletionUrl } from './completion-request.js';
+export { handleCompletionRequest, clientErrorForRequest, normalizeCompletionUrl } from './completion-request.js';
 export { parseResponsesRequest } from './responses-adapter.js';
 export { parseMessagesRequest } from './messages-adapter.js';
 export { compileToolContracts, ToolContractError } from './tool-validation.js';
@@ -143,7 +143,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
     const gate = requestGate(req, proxyApiKeys, remoteAddress, gateway);
     if (gate) return withCors(await clientErrorForRequest(req, gate), req);
     if (pathname.startsWith("/v1/proxy/download/")) return historyDownloads.consume(req);
-    if (pathname === "/v1/proxy/operator") return operatorAction(req, activity);
+    if (pathname === "/v1/proxy/operator") return operatorAction(req, activity, undefined, undefined, undefined, !!gateway);
     const draining = drainingResponse(req); if (draining) return withCors(await clientErrorForRequest(req, draining), req);
     if (trace && pathname.startsWith("/v1/")) {
       const access = gateway ? gateway.authorize(req.headers) : proxyApiKeys.authorize(req.headers).application;
@@ -191,6 +191,8 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
   }
 
   return { async fetch(req, connection) {
+    const url = normalizeCompletionUrl(new URL(req.url));
+    if (url.href !== req.url) req = new Request(url, req);
     const finish = activity.begin(req.method.toUpperCase(), new URL(req.url).pathname, (!gateway && req.headers.get("x-m365-check") === "1" || new URL(req.url).pathname === "/v1/proxy/model-check"), connection?.remoteAddress, req.headers.get("user-agent") ?? undefined);
     try { const raw = await fetch(req, finish, connection?.remoteAddress); if (raw.status >= 400) finish?.errorBody(await raw.clone().text()); const response = trackHttpResponse(raw, finish); response.headers.set("X-M365-Proxy-Instance", activity.instance.id); response.headers.set("X-M365-Proxy-Version", activity.instance.version); return response; }
     catch (error) { finish?.(500); throw error; }

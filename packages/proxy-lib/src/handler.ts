@@ -1014,8 +1014,15 @@ async function handleLocked(
           // reset) from a transient upstream failure (retry now), and the status
           // code it would have read is gone once HTTP 200 is committed.
           if (workerTrace) {
-            message = status === 429 ? "The allowance for the requested model is exhausted." : "The requested model is temporarily unavailable.";
-            type = status === 429 ? "rate_limit_error" : "upstream_error";
+            if (status === 429) {
+              type = "rate_limit_error";
+              message = "The upstream service is rate limiting requests. Retry later.";
+              try {
+                if ((await p.resp.json())?.error?.code === "priority_access_exhausted") {
+                  message = "The allowance for the requested model is exhausted.";
+                }
+              } catch {}
+            } else message = "The requested model is temporarily unavailable.";
           } else try {
             const parsed = JSON.parse(await p.resp.text())?.error;
             if (parsed?.message) message = parsed.message;
@@ -1024,7 +1031,8 @@ async function handleLocked(
             details = parsed?.details;
           } catch {}
           opts.activity?.diagnostic(type, message, undefined, code);
-          const retryAfter = p.resp.headers.get("Retry-After");
+          const retryAfterHeader = p.resp.headers.get("Retry-After");
+          const retryAfter = workerTrace && !/^\d{1,9}$/.test(retryAfterHeader ?? "") ? null : retryAfterHeader;
           // HTTP 200 is already committed, so surface the failure as an in-stream error chunk.
           send({ ...base, error: { message, type, ...(code ? { code } : {}), ...(details !== undefined ? { details } : {}), ...(retryAfter ? { retry_after: Number(retryAfter) } : {}) } });
         } else if (p.kind === "tools") {

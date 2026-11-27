@@ -1,3 +1,4 @@
+import { accountGateway } from "./account-gateway.js";
 import { ClientProfiles } from "./client-profiles.js";
 import { dirname } from "node:path";
 import { backupScheduleSettings } from "./backup-scheduler.js";
@@ -56,7 +57,7 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("key-mode"), required: z.boolean() }).strict(),
   z.object({ action: z.enum(["status", "restart", "startup-enable", "startup-disable"]) }).strict(),
 ]);
-export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys, source?: string): Promise<Response> {
+export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys, source?: string, gatewayEnabled = !!accountGateway()): Promise<Response> {
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   if (req.method !== "POST") return Response.json({ error: { message: "Use POST." } }, { status: 405, headers });
   if (req.headers.get("origin") !== new URL(req.url).origin) return Response.json({ error: { message: "Same-origin management requests are required." } }, { status: 403, headers });
@@ -76,6 +77,7 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     if (!access.allows(req)) return Response.json({ error: { message: "Management is locked. Sign in with the administrator password, or use a host grant for first-time setup/recovery." } }, { status: 403, headers });
     if (value.action === "model-routes-preview") return Response.json(modelRouteChanges(), { headers });
     if (value.action === "model-routes-reload") {
+      if (gatewayEnabled) throw new ModelRouteReloadError("Restart the account gateway to load a changed model registry.");
       const preview = modelRouteChanges();
       if (value.revision !== preview.revision) throw new ModelRouteReloadError("The route file or live registry changed. Preview it again.");
       if (activity.snapshot().live.some(item => CHAT_ENDPOINTS.some(path => path === item.endpoint) || item.endpoint === "/v1/proxy/model-check") ||

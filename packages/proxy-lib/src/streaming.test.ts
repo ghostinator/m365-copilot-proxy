@@ -1016,6 +1016,16 @@ describe("Priority access (Opus 5.5, Sonnet 5.5): OutOfCredits, remembering it, 
     expect(scripted.models).toEqual([]);
   });
 
+  it("keeps an isolated worker's streamed throttle distinct from an allowance wall", async () => {
+    const workerTrace = { upstream() {}, upstreamFailed() {}, result() {}, assistant() {}, metering() {}, exhaustion() {}, released() {} };
+    scripted.queue = [{ fullText: "", result: { value: "Throttled", errorCode: "PerUserThrottled" } }];
+    const throttled = await send("claude-opus", "throttled request", true, { workerTrace });
+    expect(await throttled.text()).not.toMatch(/allowance.*exhausted/i);
+    scripted.queue = [REFUSAL];
+    const exhausted = await send("claude-opus", "exhausted request", true, { workerTrace });
+    expect(await exhausted.text()).toMatch(/allowance.*exhausted/i);
+  });
+
   it("then answers later metered Opus requests itself, without an M365 turn", async () => {
     scripted.queue = [REFUSAL];
     await send();

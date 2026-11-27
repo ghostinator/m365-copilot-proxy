@@ -30,6 +30,7 @@ beforeEach(() => {
       const { version, nonce, requestId, sequence } = frame;
       const send = message => process.send({ version, nonce, requestId, ...message });
       if (frame.type === 'init') {
+        appendFileSync(join(root, 'launches'), 'init\\n');
         if (id === 'restart' && !existsSync(join(root, 'restarted'))) {
           writeFileSync(join(root, 'restarted'), 'yes');
           process.exit(1);
@@ -138,6 +139,23 @@ describe("account workers", () => {
       expect(await new Response(reply.body).text()).toBe(id);
       expect((await reply.completion).quota?.exhaustedUntil).toBe(reset);
     }
+  });
+
+  it("retires a stale registry only after the admitted stream finishes", async () => {
+    let fingerprint = "fixture";
+    await workers.close();
+    workers = new AccountWorkerClient({ dataDir: dir, workerPath: join(dir, "fixture.mjs"), modelFingerprint: () => fingerprint });
+    expect(await workers.start("alpha")).toEqual({ state: "ready" });
+    const reply = await workers.run("alpha", request);
+    fingerprint = "replacement";
+    expect(workers.status("alpha").state).toBe("unavailable");
+    expect((await workers.start("alpha")).state).toBe("unavailable");
+    await expect(workers.run("alpha", { ...request, requestId: "another" })).rejects.toThrow("unavailable");
+    expect(await new Response(reply.body).text()).toBe("alpha");
+    expect((await reply.completion).status).toBe(200);
+    fingerprint = "fixture";
+    await expect.poll(() => workers.status("alpha").state).toBe("ready");
+    expect(readFileSync(join(dir, "accounts", "alpha", "launches"), "utf8")).toBe("init\ninit\n");
   });
 
   it("sends cancellation before releasing the request ID", async () => {
