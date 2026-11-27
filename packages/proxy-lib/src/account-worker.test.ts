@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AccountWorkerClient, withAccountEnrollment } from "./account-worker.js";
 
@@ -74,12 +74,25 @@ describe("account workers", () => {
     expect(() => readFileSync(path)).toThrow(/ENOENT/);
   });
 
-  it("refuses to open an enrollment profile with a redirected nested Default directory", async () => {
+  it("uses and removes an empty private profile while leaving residual Chromium state alone", async () => {
     const directory = join(dir, "accounts", "alpha");
-    const profile = join(directory, "browser-profile");
-    mkdirSync(profile);
-    symlinkSync(join(dir, "accounts", "beta"), join(profile, "Default"), process.platform === "win32" ? "junction" : "dir");
-    await expect(withAccountEnrollment(directory, async () => "must not open")).rejects.toThrow(/profile/);
+    const residual = join(directory, "browser-profile");
+    mkdirSync(residual);
+    const singleton = join(residual, "SingletonLock");
+    symlinkSync(join(dir, "accounts", "beta"), singleton, process.platform === "win32" ? "junction" : "dir");
+    let profile: string | undefined;
+    await expect(withAccountEnrollment(directory, async path => {
+      profile = path;
+      expect(dirname(path)).toBe(realpathSync.native(directory));
+      expect(readdirSync(path)).toEqual([]);
+      if (process.platform !== "win32") expect(lstatSync(path).mode & 0o077).toBe(0);
+      writeFileSync(join(path, "generated"), "test");
+      throw new Error("login interrupted");
+    })).rejects.toThrow("login interrupted");
+    expect(profile).toBeDefined();
+    expect(lstatSync(profile!, { throwIfNoEntry: false })).toBeUndefined();
+    expect(lstatSync(singleton).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(dir, "accounts", "beta", "fixture-cache"), "utf8")).toMatch(/^[a-f0-9]{64}$/);
   });
 
   it("rejects a mismatched launch and keeps sign-in failures isolated", async () => {

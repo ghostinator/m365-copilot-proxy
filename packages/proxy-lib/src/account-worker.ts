@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAvailableModels, getScenarioForModel, getToneForModel, requestUsesAgent, withLoginLock } from "@m365-copilot/core";
 import type { z } from "zod/v4";
@@ -84,21 +84,21 @@ export function readAccountBinding(root: string): string {
   return value.accountKey;
 }
 
-export function withAccountEnrollment<T>(directory: string, enroll: () => Promise<T>): Promise<T> {
-  return withLoginLock(join(directory, ".enrollment"), async () => {
-    const paths = [join(directory, "browser-profile")];
-    let count = 0;
-    while (paths.length) {
-      const path = paths.pop()!;
-      const stat = lstatSync(path, { throwIfNoEntry: false });
-      if (!stat) continue;
-      if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))) {
-        throw new Error("Invalid account enrollment profile entry");
+export function withAccountEnrollment<T>(directory: string, enroll: (profile: string) => Promise<T>): Promise<T> {
+  if (lstatSync(directory).isSymbolicLink()) throw new Error("Invalid private account state directory");
+  const root = checkedDirectory(realpathSync.native(directory), false);
+  return withLoginLock(join(root, ".enrollment"), async () => {
+    const profile = mkdtempSync(join(root, ".enrollment-profile-"));
+    const created = lstatSync(profile);
+    try {
+      return await enroll(profile);
+    } finally {
+      const current = lstatSync(profile, { throwIfNoEntry: false });
+      if (current?.isDirectory() && !current.isSymbolicLink() && current.dev === created.dev
+        && current.ino === created.ino && realpathSync.native(profile) === profile) {
+        rmSync(profile, { recursive: true, force: true });
       }
-      if (++count > 250_000) throw new Error("Account enrollment profile is too large to verify");
-      if (stat.isDirectory()) for (const name of readdirSync(path)) paths.push(join(path, name));
     }
-    return enroll();
   });
 }
 

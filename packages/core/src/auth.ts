@@ -521,7 +521,7 @@ async function loginInteractiveForScopes(scopes: string[]): Promise<string> {
   return withBrowserProfile(BROWSER_PROFILE_DIR, () => loginInteractiveOwned(scopes));
 }
 
-async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedIdentity: string | null }): Promise<string> {
+async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedIdentity: string | null; profile: string }): Promise<string> {
   if (!interactiveAllowed()) {
     throw new Error("Interactive login is disabled (M365_NO_INTERACTIVE=1)");
   }
@@ -530,7 +530,7 @@ async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedId
   const timeoutMs = interactiveTimeoutMs();
   const { authUrl, verifier } = await buildAuthUrlForScopes(app, scopes, enrollment ? "select_account" : undefined);
 
-  const context = await chromium.launchPersistentContext(BROWSER_PROFILE_DIR, {
+  const context = await chromium.launchPersistentContext(enrollment?.profile ?? BROWSER_PROFILE_DIR, {
     headless: false, // the entire point: a human has to see and drive this
     executablePath: resolveChromiumPath(),
     args: [
@@ -611,8 +611,8 @@ async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedId
   }
 }
 
-export async function enrollAuthenticationAccount(expectedIdentity: string | null): Promise<string> {
-  await withBrowserProfile(BROWSER_PROFILE_DIR, () => loginInteractiveOwned(SCOPES, { expectedIdentity }));
+export async function enrollAuthenticationAccount(expectedIdentity: string | null, profile: string): Promise<string> {
+  await loginInteractiveOwned(SCOPES, { expectedIdentity, profile });
   return authenticationAccountKey()!;
 }
 

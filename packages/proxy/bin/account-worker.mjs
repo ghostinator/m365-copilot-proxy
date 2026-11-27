@@ -5,9 +5,9 @@ import * as runtime from "../.output/server/runtime.mjs";
 if (process.argv.length === 3 && process.argv[2] === "--enroll" && !process.connected) {
   const directory = runtime.statePaths().dataDir;
   const binding = join(directory, "identity.json");
-  await runtime.withAccountEnrollment(directory, async () => {
+  await runtime.withAccountEnrollment(directory, async profile => {
     const expected = existsSync(binding) ? runtime.readAccountBinding(directory) : null;
-    const accountKey = await runtime.enrollAuthenticationAccount(expected);
+    const accountKey = await runtime.enrollAuthenticationAccount(expected, profile);
     runtime.atomicWritePrivate(binding, JSON.stringify({ version: 1, accountKey }) + "\n");
   });
 } else {
