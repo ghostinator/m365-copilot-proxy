@@ -603,6 +603,13 @@ async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedId
     }
   });
 
+  let cancelSignIn: (() => void) | undefined;
+  const closed = enrollment ? new Promise<undefined>(resolve => {
+    cancelSignIn = () => resolve(undefined);
+    context.once("close", cancelSignIn);
+    page.once("close", cancelSignIn);
+  }) : undefined;
+
   try {
     // console.error, not log: this is a blocking instruction to a human and must
     // appear even with debug logging off, or the proxy looks hung.
@@ -617,6 +624,7 @@ async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedId
     let timer: ReturnType<typeof setTimeout> | undefined;
     const authCode = await Promise.race([
       codePromise,
+      ...(closed ? [closed] : []),
       new Promise<string>((_, rej) => {
         timer = setTimeout(
           () => rej(new Error(`Timed out waiting for interactive auth code after ${timeoutMs}ms`)),
@@ -624,6 +632,7 @@ async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedId
         );
       }),
     ]).finally(() => clearTimeout(timer));
+    if (authCode === undefined) throw new Error("The Microsoft sign-in window was closed.");
 
     const result = await app.acquireTokenByCode({
       code: authCode,
@@ -645,6 +654,10 @@ async function loginInteractiveOwned(scopes: string[], enrollment?: { expectedId
     await capture(page, "interactive-fail");
     throw err;
   } finally {
+    if (cancelSignIn) {
+      context.off("close", cancelSignIn);
+      page.off("close", cancelSignIn);
+    }
     await context.close();
   }
 }
