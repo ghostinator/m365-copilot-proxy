@@ -71,13 +71,13 @@ export function chooseAccount(
   let firstReset = Infinity;
   for (const id of candidates) {
     const worker = workers.get(id);
-    const reset = worker?.exhaustedUntilByModel?.[model];
+    if (worker?.state !== "ready") continue;
+    const reset = worker.exhaustedUntilByModel?.[model];
     if (reset === null) exhausted++;
     else if (reset !== undefined && Number.isFinite(reset) && reset > now) {
       exhausted++;
       firstReset = Math.min(firstReset, reset);
-    }
-    else if (worker?.state === "ready") return { accountId: id };
+    } else return { accountId: id };
   }
   if (exhausted > 0 && exhausted === candidates.length) {
     const decision: RoutingDecision = { status: 429, reason: "The allowance for the requested model is exhausted." };

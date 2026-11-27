@@ -75,6 +75,17 @@ describe("account routing policy", () => {
     expect(chooseAccount(config, request, workers)).toMatchObject({ status: 403 });
   });
 
+  it.each(["unavailable", "sign-in-required"] as const)("returns 503 when worker state is %s with cached quota exhaustion", state => {
+    const config = policy();
+    const now = 10_000;
+    const availability = new Map<string, WorkerAvailability>([
+      ["A", { state: "ready", exhaustedUntilByModel: { [model]: now + 60_000 } }],
+      ["B", { state, exhaustedUntilByModel: { [model]: now + 20_000 } }],
+    ]);
+    expect(chooseAccount(config, request, availability, now)).toMatchObject({ status: 503 });
+    expect(chooseAccount(config, { ...request, pinnedAccountId: "B" }, availability, now)).toMatchObject({ status: 503 });
+  });
+
   it("checks the on-disk revision inside the write lock and rejects invalid policies without changing it", () => {
     withStore((store, directory) => {
       const second = new AccountRoutingStore(directory, { getModelIds: () => [model], getKeyIds: () => [keyId] });
