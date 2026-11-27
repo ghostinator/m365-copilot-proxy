@@ -2,12 +2,13 @@
 // Copy the exact locked packages, so a release works outside pnpm's workspace.
 import { createRequire } from "node:module";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+const dependencyDir = resolve(import.meta.dirname, process.env.M365_BUILD_OUTPUT_DIR || ".output", "server", "node_modules");
 const require = createRequire(new URL("../core/package.json", import.meta.url));
 const playwrightRequire = createRequire(require.resolve("playwright/package.json"));
 for (const name of ["playwright", "playwright-core"]) {
   const source = dirname((name === "playwright" ? require : playwrightRequire).resolve(`${name}/package.json`));
-  const target = join(import.meta.dirname, ".output/server/node_modules", name);
+  const target = join(dependencyDir, name);
   mkdirSync(target, { recursive: true });
   cpSync(source, target, { recursive: true, dereference: true });
 }
@@ -17,4 +18,4 @@ copyFileSync(new URL("../../docs/operations.md", import.meta.url), new URL("./OP
 for (const name of ["dashboard-operations.md", "api-keys.md", "history-management.md", "observability.md", "notification-delivery.md"]) writeFileSync(new URL("./" + name, import.meta.url), readFileSync(new URL("../../docs/" + name, import.meta.url), "utf8").replace(/\r?\n## Screenshots\r?\n[\s\S]*?(?=\r?\n#{1,6} |$)/g, "\n"));
 
 const notificationRequire = createRequire(new URL("../proxy-lib/package.json", import.meta.url));
-cpSync(dirname(notificationRequire.resolve("nodemailer/package.json")), join(import.meta.dirname, ".output/server/node_modules/nodemailer"), { recursive: true, dereference: true });
+cpSync(dirname(notificationRequire.resolve("nodemailer/package.json")), join(dependencyDir, "nodemailer"), { recursive: true, dereference: true });

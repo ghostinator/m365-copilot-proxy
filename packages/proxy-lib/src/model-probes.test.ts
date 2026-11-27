@@ -29,6 +29,19 @@ it("validates tool names and arguments without executing returned shell commands
   expect(await probeModel("shell-tool", "claude-sonnet", pool)).toMatchObject({ verdict: "failed" });
 });
 
+it.each([
+  [[], "received 0 calls"],
+  [[{ id: "", type: "other", function: { name: "private-input", arguments: "private-input" } }], "invalid call type, missing call ID, wrong tool name, arguments are not valid JSON"],
+  [[{ id: "ok", type: "function", function: { name: "proxy_probe", arguments: '{"private-input":"private-input"}' } }], "expected only the token argument"],
+  [[{ id: "ok", type: "function", function: { name: "proxy_probe", arguments: '{"token":"private-input"}' } }], "token value did not match"],
+])("reports redacted validation details for an invalid function call (%#)", async (calls, detail) => {
+  handle.mockImplementation(async () => reply("private-input", calls));
+  const result = await probeModel("function-tool", "gpt-6.2-sol", pool);
+  expect(result).toMatchObject({ verdict: "failed", status: 200, turns: 1 });
+  expect(result.evidence).toContain(detail);
+  expect(result.evidence).not.toContain("private-input");
+});
+
 it("proves a tool result is read in the same conversation and scope, with no extra retry count", async () => {
   const activity = new HttpActivity(), trace = activity.begin("POST", "/v1/proxy/model-check", true)!;
   let conversation = "", choice = "";

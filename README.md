@@ -37,9 +37,11 @@ place action feedback beside the controls. Saving sends nothing: enable, preview
 acknowledge and queue a test. Teams webhooks use Adaptive Cards; HTTP acceptance
 alone does not confirm that a Teams workflow posted the message.
 
-New: export **all matching history** as streamed JSON/CSV, create verified online
+Export **all matching history** as streamed JSON/CSV, create verified online
 SQLite backups, and prepare an explicit offline restore with a safety snapshot.
-History and backup retention remain unlimited. See [history management](docs/history-management.md).
+Request history is kept indefinitely by default and manual backups are kept until
+you remove them. Scheduled backups keep the newest seven by default.
+See [history management](docs/history-management.md).
 
 New: **Settings** can create, rename and revoke application keys, configure Windows
 sign-in startup, and restart after active work finishes. Unlock management with an
@@ -60,10 +62,12 @@ archive explicitly built from this fork to get these features.
 | Dashboard | Overview, Requests, Clients, Models, Errors and Settings tabs, shared filters, keyboard navigation and direct links. |
 | Activity | One live/saved request list, queue visibility, full-history filters, inspectors and scrollable 20/50/100-row saved pages. |
 | Application keys | Multiple named keys, per-application/model usage, optional attribution, explicit required mode, hot reload, renaming and revocation. |
-| History | Built-in SQLite, rolling 24-hour/7-day/30-day/90-day/year/all-time summaries, unlimited retention, storage-size reporting and migration from older JSON history. |
+| History | Built-in SQLite, rolling 24-hour/7-day/30-day/90-day/year/all-time summaries, optional request retention, storage-size reporting and migration from older JSON history. |
 | Clients and models | Connection IP rankings, friendly labels, this-device detection, recognized client software and requested/served-model breakdowns. |
+| Model usage and routing | Local usage windows, upstream attempt counts, last observed quota and operator preview/reload of custom routes. |
 | Model checks | Eight explicitly requested checks: identity, function tool, shell tool, tool-result round trip, streaming, JSON, instruction following and multi-turn recall. Results and evidence persist per model/check. |
 | Errors and logging | Saved HTTP/application failures (including HTTP-200 SSE errors), expandable diagnostics and separate operational/debug logs. |
+| Conversation diagnostics | Operator-only capture, transcript viewing, JSON export and offline tool-parser replay. |
 | Setup and startup | `setup`, `login`, `doctor`, `diagnostics`, guided pi/OpenClaw configuration, portable archives and supervised Windows startup at sign-in. |
 | Managed updates | Explicit GitHub checks, release notes, verified Windows ZIP staging, drain/readiness checks and compatible-release rollback. No scheduled checks or automatic installation. |
 | Linux startup | Private systemd user units, readiness-aware start, bounded failure restarts, graceful stop and uninstall preserving account state. |
@@ -86,8 +90,9 @@ use your configured listener address. Source builds require Node 24+ and pnpm 10
 portable archives can bundle Node. Setup/login can require tenant SSO/MFA. The
 legacy account directory stays `~/.config/opencode-m365` across upgrades.
 
-Named application keys remain optional on every bind address unless you explicitly
-require keys or keep a legacy key configured. See [application keys](docs/api-keys.md).
+API keys are optional on loopback by default. A network listener requires a key
+unless you explicitly allow keyless binding with `M365_ALLOW_KEYLESS_BIND=1`.
+See [application keys](docs/api-keys.md).
 When authentication is required, enter a valid key under **Settings → Connection**;
 the page holds it only in memory. Dashboard polling and
 local health/model-list checks do not start chats. Capability checks run only
@@ -103,12 +108,14 @@ Results are kept independently per check type. Request failures also appear in
 **Errors**. HTTP 200 with prose can still be a failed tool check.
 
 - [Dashboard, filters, tests and troubleshooting](docs/dashboard.md)
+- [Model routing and operator-managed routes](docs/models.md)
 - [Install, configure, operate, update and roll back](docs/operations.md)
 - [Configuration reference: every environment variable](docs/configuration.md)
 - [Security model](docs/security.md) and [Windows boot-time service](docs/windows-service.md)
 - [Staying in sync with upstream](docs/upgrading-from-upstream.md)
 - Research logs, dated validation reports and evidence live in [docs/research/](docs/research/)
 - [Logging, diagnostic limits and privacy](docs/logging.md)
+- [Conversation capture, transcript and replay](docs/logging.md#record-one-conversation)
 - [SQLite storage, migration, retention and backups](docs/activity-database.md)
 - [Implemented features and remaining roadmap](docs/roadmap.md)
 - [Validation evidence](docs/research/dashboard-capabilities-validation-2026-10-25.md)

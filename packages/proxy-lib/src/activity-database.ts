@@ -1,5 +1,6 @@
 import { requestSelection, requestColumns, withRequestDetails, decodeRequest, errorTypeSql, errorCodeSql, errorCategorySql } from "./activity-records.js";
 import { activityInsights, modelCheckHistory } from "./activity-insights.js";
+import { modelUsage } from "./model-usage.js";
 import { modelReliability } from "./model-reliability.js";
 import { StorageFootprint } from "./storage-footprint.js";
 import { storageGrowth } from "./storage-growth.js";
@@ -188,6 +189,9 @@ export class ActivityDatabase {
       SUM(outcome=1) AS failed,SUM(outcome=2) AS cancelled,SUM(bytes) AS responseBytes,SUM(duration_ms) AS durationSum,COUNT(*) AS durationSamples,
       MIN(received_ms) AS firstSeen,MAX(received_ms) AS lastSeen FROM requests WHERE (received_ms>=? AND received_ms<?) OR (received_ms>=? AND received_ms<=?) GROUP BY system_id,model,servedModel,clientSoftware`;
     return { sql: `WITH parts AS(SELECT system_id,model,servedModel,clientSoftware,${fields.join(",")} FROM hourly WHERE hour_ms>=? AND hour_ms<? UNION ALL ${raw}), grouped AS(${grouped})`, bindings: [low, high, since, low, high, now, ...filterBindings] as Bind[], since };
+  }
+  modelUsage(range: string, now = Date.now()) {
+    return modelUsage(this.db, range, now);
   }
   snapshot(query: ActivityQuery, now = Date.now()) {
     const aggregate = this.aggregate(query, now);

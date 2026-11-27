@@ -128,7 +128,7 @@ export function secondsUntilReset(
 // turns carry no `metering` (Opus 4.8 and Sonnet 4.6 aren't metered).
 
 /** A separately metered model's priority-access budget. */
-export type MeteredBudget = "opus" | "sonnet-5.5";
+export type MeteredBudget = keyof typeof METERED_BUDGETS;
 
 /**
  * Where each budget sits in `throttling.metering`, and what to call it.
@@ -137,10 +137,12 @@ export type MeteredBudget = "opus" | "sonnet-5.5";
  * - Sonnet 5.5: `ClaudeSonnet55QueryDaily` (80) and `ClaudeSonnet55QueryWeekly`
  *   (150), read 79/149 after the first turn (§26). Sonnet 5 lowers neither.
  */
-export const METERED_BUDGETS: Readonly<Record<MeteredBudget, { label: string; usageKey: string; daily: string; weekly: string }>> = {
+export const METERED_BUDGETS = {
   opus: { label: "Opus", usageKey: "opus", daily: "ClaudeOpusQueryDaily", weekly: "ClaudeOpusQuery75" },
   "sonnet-5.5": { label: "Sonnet 5.5", usageKey: "sonnet55", daily: "ClaudeSonnet55QueryDaily", weekly: "ClaudeSonnet55QueryWeekly" },
-};
+  "gpt-6.1-sol": { label: "GPT-6.1 Sol (paid)", usageKey: "gpt61sol", daily: "GPT61SolQueryDaily", weekly: "GPT61SolQueryWeekly" },
+  "gpt-6.2-sol": { label: "GPT-6.2 Sol", usageKey: "gpt62sol", daily: "GPT62SolQueryDaily", weekly: "GPT62SolQueryWeekly" },
+} as const;
 
 /** `throttling.metering` as `{budget: remainingAllowance}`; null when absent or empty. */
 export function parseMetering(raw: unknown): Record<string, number> | null {

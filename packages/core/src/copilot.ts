@@ -1,4 +1,5 @@
 import { JwtClaims } from "./schemas.js";
+import { startupModelRoutes } from "./model-routes.js";
 import type { MeteredBudget } from "./priority-access.js";
 
 // Model name → tone mapping.
@@ -129,6 +130,7 @@ const MODEL_TONES: Record<string, string> = {
   // separator between 6 and 1, and every
   // sibling (`Gpt_61_Sol`, `Gpt_61_Sol_Chat`, `Gpt_61_Reasoning`, …) is rejected.
   "gpt-6.1-sol": "Gpt_61_Sol_Reasoning",
+  "gpt-6.2-sol": "Gpt_62_Sol_Reasoning",
 
   // GPT-5.4. Bare `gpt-5.4` has always been the reasoning tone (unlike its
   // siblings); only the `-quick` alias moved, from the retired `Gpt_5_4_Quick`.
@@ -147,8 +149,11 @@ const MODEL_TONES: Record<string, string> = {
   "gpt-5.2-think-deeper": "Gpt_5_2_Reasoning",
 };
 
+const operatorModelRoutes = startupModelRoutes(MODEL_TONES);
+export const modelRouteChanges = operatorModelRoutes.changes;
+
 export function getToneForModel(model: string): string {
-  const exact = MODEL_TONES[model];
+  const exact = Object.hasOwn(MODEL_TONES, model) ? MODEL_TONES[model] : operatorModelRoutes.routes.get(model)?.tone;
   if (exact) return exact;
   // Unmapped `claude-*` strings (e.g. the `claude-opus-5[1m]` a Claude Code client
   // sends) must NOT fall back to the `magic` (GPT) tone. Empirically (route-probe,
@@ -220,6 +225,7 @@ export const PAID_SCENARIO_TONES: ReadonlySet<string> = new Set([
   "Claude_Opus",
   "Claude_Sonnet_5",
   "Gpt_6_Reasoning",
+  "Gpt_62_Sol_Reasoning",
 ]);
 
 /**
@@ -304,6 +310,7 @@ export function isIncludedOpusModel(model: string): boolean {
 // on BOTH kinds of account before deciding which side it belongs on.
 export const AGENTLESS_TOOL_TONES: ReadonlySet<string> = new Set([
   "Gpt_6_Reasoning",
+  "Gpt_62_Sol_Reasoning",
 ]);
 
 /**
@@ -427,7 +434,9 @@ export function toolRequestUsesAgent(tone: string): boolean {
  * replaced it, serves agent-less too (§36).
  */
 export function requestUsesAgent(model: string, hasTools: boolean): boolean {
-  return hasTools && toolRequestUsesAgent(getToneForModel(model));
+  return hasTools && (operatorModelRoutes.routes.has(model)
+    ? process.env.M365_FORCE_AGENT === "1"
+    : toolRequestUsesAgent(getToneForModel(model)));
 }
 
 /**
@@ -472,6 +481,8 @@ export function getScenarioForTone(tone: string): ScenarioRouting {
  * routes on.
  */
 export function getScenarioForModel(model: string): ScenarioRouting {
+  const operatorRoute = operatorModelRoutes.routes.get(model);
+  if (operatorRoute) return routing(operatorRoute.scenario === "paid");
   if (isIncludedOpusModel(model)) return routing(false);
   return routing(PAID_SCENARIO_TONES.has(getToneForModel(model)) || isSonnet55Model(model));
 }
@@ -487,11 +498,13 @@ export function meteredBudgetOf(model: string): MeteredBudget | null {
   const tone = getToneForModel(model);
   if (tone === "Claude_Opus") return "opus";
   if (tone === "Claude_Sonnet") return "sonnet-5.5";
+  if (tone === "Gpt_61_Sol_Reasoning") return "gpt-6.1-sol";
+  if (tone === "Gpt_62_Sol_Reasoning") return "gpt-6.2-sol";
   return null;
 }
 
 /** The env var naming each budget's fallback model. */
-export const PRIORITY_ACCESS_FALLBACK_ENV: Readonly<Record<MeteredBudget, string>> = {
+export const PRIORITY_ACCESS_FALLBACK_ENV: Readonly<Partial<Record<MeteredBudget, string>>> = {
   opus: "M365_OPUS_FALLBACK_MODEL",
   "sonnet-5.5": "M365_SONNET_FALLBACK_MODEL",
 };
@@ -505,13 +518,14 @@ export const PRIORITY_ACCESS_FALLBACK_ENV: Readonly<Record<MeteredBudget, string
  * metered model itself.
  */
 export function priorityAccessFallbackModel(budget: MeteredBudget): string | null {
-  const v = process.env[PRIORITY_ACCESS_FALLBACK_ENV[budget]]?.trim();
+  const env = PRIORITY_ACCESS_FALLBACK_ENV[budget];
+  const v = env ? process.env[env]?.trim() : undefined;
   if (!v || meteredBudgetOf(v)) return null;
   return v;
 }
 
 export function getAvailableModels(): string[] {
-  return Object.keys(MODEL_TONES);
+  return [...Object.keys(MODEL_TONES), ...operatorModelRoutes.routes.keys()];
 }
 
 export function decodeJwt(token: string) {

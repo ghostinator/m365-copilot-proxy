@@ -13,13 +13,14 @@ not completion of the entire feature group.
 - [x] Instance identity, detection of other local listeners, request filters and separate no-chat self-checks (0.4.0).
 - [x] Persist request-source IPs, per-system rankings and bounded source history (0.5.0).
 - [x] Scrollable recent requests with 20/50/100 page sizes and pagination (0.5.0).
-- [x] Unlimited SQLite history, rolling summary windows, storage usage and JSON migration (0.6.0).
+- [x] SQLite history, rolling summary windows, storage usage and JSON migration (0.6.0).
 - [x] User-defined system labels, local-device identification and model/client breakdowns (0.6.0).
 - [x] Explicit selected-model identity checks with persisted reports and sequential cooldown (0.6.0).
 - [x] Persistent verbose HTTP/SSE errors, cancellation diagnostics and filtered error paging (0.6.1).
 - [x] Six accessible tabs with shared filters and direct links (0.7.0).
 - [x] Eight opt-in capability checks, exact grading, safe synthetic tool results and per-model/check evidence (0.7.0).
-- [ ] Start/stop/restart and sign-in recovery controls with explicit local authorization.
+- [x] Operator-authorized dashboard restart with draining and supervisor handoff.
+- [ ] Dashboard start/stop and interactive sign-in recovery. A stopped proxy starts from the host.
 - [ ] Optional Windows tray icon, including offline/stopped status.
 
 ## 2. Guided client setup — in progress
@@ -38,6 +39,9 @@ not completion of the entire feature group.
 - [x] Show known exhaustion/reset times and configured fallback models.
 - [x] Explain the observed upstream model route when a fallback was used.
 - [x] Persist observations safely across restarts, expiring stale information (account-scoped, six-hour/UTC-date expiry).
+- [x] GPT-6.2 Sol daily and weekly balance observations, with timestamps for observed increases.
+- [x] Model Info and request/upstream-attempt usage across 5–45-minute, 1–99-hour and 1–99-day windows, plus archive and all time.
+- [x] Operator preview and reload of verified custom model routes without restarting or consuming Copilot quota.
 
 ## 4. Update manager
 
@@ -58,8 +62,9 @@ not completion of the entire feature group.
 
 ## Validation
 
-- [x] WSL Ubuntu build, offline unit tests and installed-package tests (477 passed; 6 live tests skipped).
+- [x] Historical WSL Ubuntu build, offline unit tests and installed-package tests (477 passed; 6 live tests skipped).
 - [x] WSL Linux portable-release manifest/startup verification (baseline fixes).
+- [x] Windows supervised dashboard restart, readiness and retained recordings verified on the running proxy.
 - [ ] Actual-account sign-in/reboot and 24–72-hour soak (separate host checks).
 
 Native MCP/Dataverse tool calling remains out of scope per AGENTS.md.
@@ -68,9 +73,8 @@ Evidence: [initial Linux validation](research/linux-validation-2026-10-24.md),
 [SQLite analytics](research/sqlite-analytics-validation-2026-10-25.md),
 [error diagnostics](research/error-history-validation-2026-10-25.md), and
 [tabs/capability validation](research/dashboard-capabilities-validation-2026-10-25.md).
-The current source feature set is version 0.23.0. Source availability and portable
-builds are separate from npm publication; this fork does not claim a published
-0.23.0 npm package. See [the README](../README.md) for current source/setup links.
+The package version is 0.24.0. Use [the README](../README.md) to build this fork
+from source or identify a portable archive built from it.
 
 ## 6. Analytics and diagnostic tools — current implementation priority
 
@@ -93,12 +97,11 @@ requested, serialized and quota-consuming. No automatic capability sweeps.
   authentication, throttling, transport and model failures.
 - [ ] Dashboard settings editor: source labels, aliases, fallbacks, listener and
   optional keys; validate and preview changes with explicit apply/restart behavior.
-- [ ] Service controls and Windows tray: start/stop/restart, health and sign-in recovery
-  (continues section 1).
+- [ ] Remaining service controls and Windows tray (continues section 1).
 - [x] Managed Windows updates with release notes, staging, draining, readiness and rollback (0.24.0)
   (continues section 4).
 - [x] Consistent online SQLite backups, restore verification and CSV/JSON exports (0.11.0).
-- [x] Storage growth planning estimates and filesystem capacity; unlimited retention, no automatic deletion (0.14.0).
+- [x] Storage growth planning estimates and filesystem capacity (0.14.0).
 - [x] Opt-in background in-dashboard alerts for sustained failures, auth, throttling and storage errors (0.13.0).
 - [x] Optional Prometheus metrics with fixed bounded labels; detailed client data stays in SQLite (0.14.0).
 - [x] Client profiles: named-key defaults for omitted models, existing per-key usage and opt-in sequential fair queue (0.24.0)
@@ -125,12 +128,12 @@ requested, serialized and quota-consuming. No automatic capability sweeps.
 - [x] Windows sign-in task status, enable/disable without stopping active work.
 - [x] Drain-before-restart, bounded wait/cancellation and detached same-version handoff.
 - [x] Full-history streaming JSON/CSV exports and verified online backup/restore preparation (0.11.0).
-- [ ] Retention controls; requests and backups remain unlimited with no automatic deletion.
+- [x] Retention controls for request detail and scheduled backups through host environment settings.
 - [x] Model reliability trends from saved application traffic (0.12.0).
 - [x] Optional sustained-failure alert center, saved incidents and acknowledgement (0.13.0).
 
-Tray status, interactive sign-in recovery, Linux systemd setup and versioned updates
-with rollback remain separate work. A stopped proxy is started from the host CLI.
+Tray status and interactive sign-in recovery remain open. Use the host CLI to
+start a stopped proxy.
 
 
 ## 10. History management (0.11.0)
@@ -144,7 +147,8 @@ with rollback remain separate work. A stopped proxy is started from the host CLI
 - [x] Download verified backup files with bounded one-use capabilities (0.19.0).
 - [x] Opt-in interval scheduling, persisted due times and paged run history (0.20.0).
 - [ ] Encrypted off-host destinations and automated crash recovery.
-- [ ] Configurable retention remains queued.
+- [x] Scheduled snapshots keep the newest seven by default (configurable).
+- [x] Optional age limit for per-request rows, preserving hourly and lifetime totals.
 
 ## 11. Observed model reliability (0.12.0)
 
@@ -213,6 +217,7 @@ support optional configured SMTP/Postal/SendGrid/ntfy/webhook delivery. Offline 
 - [x] Labeled chart axes, units, numbered ticks and keyboard/tap interval details.
 - [x] Destination enablement/next steps, saved-item selection and adjacent removal/busy feedback.
 - [x] README feature summaries, CLI command documentation and explicit screenshot placeholders.
+- [x] Operator-only conversation capture with a saved transcript, JSON export and offline tool-parser replay.
 - [ ] Real Linux user-manager restart/auth/shutdown validation: local WSL execution currently times out.
 - [ ] Account login/reboot and long soak remain separate host checks.
 - [ ] External monitoring remains deferred; no new external collector or automatic release poll.

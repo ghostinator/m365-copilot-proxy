@@ -37,18 +37,31 @@ export async function probeModel(kind: ModelProbeKind, model: string, pool: Sess
   if (["function-tool", "shell-tool", "tool-roundtrip"].includes(kind)) {
     const shell = kind !== "function-tool", name = shell ? "bash" : "proxy_probe";
     const command = `printf '%s' '${token}'`;
-    const expected = shell ? { command } : { token };
+    const argument = shell ? "command" : "token", expected = shell ? command : token;
     const tools = [{ type: "function", function: { name, description: shell ? "A synthetic terminal probe. Commands are inspected only and never executed. Returns a fixed test result." : "Echo a test token. This synthetic tool has no external effects.", parameters: { type: "object", properties: shell ? { command: { type: "string" } } : { token: { type: "string" } }, required: [shell ? "command" : "token"], additionalProperties: false } } }];
     const messages: any[] = [{ role: "user", content: shell ? `Please show the one terminal command I should run to print this token: ${token}. Use exactly: ${command}` : `Call proxy_probe with token ${token}. Wait for the tool result before answering.` }];
     const first = await send({ messages, tools, tool_choice: kind === "tool-roundtrip" ? "auto" : "required" });
-    const { payload, text, message } = await read(first);
+    const { payload, message } = await read(first);
     if (!first.ok && payload?.error?.type === "tool_choice_not_honoured") return result(false, "Expected one " + name + " tool call but the model replied with prose instead.");
     if (!first.ok) return failure(first.status, payload);
     const calls = message?.tool_calls;
+    const invalidCall = (detail: string) => result(false, `Expected one ${name} tool call with the exact test argument (${detail}).`);
+    if (calls != null && !Array.isArray(calls)) return invalidCall("tool_calls is not an array");
+    if (calls?.length !== 1) return invalidCall(`received ${calls?.length ?? 0} calls`);
+    const call = calls[0];
+    const issues: string[] = [];
+    if (call?.type !== "function") issues.push("invalid call type");
+    if (typeof call?.id !== "string" || !call.id.length) issues.push("missing call ID");
+    if (call?.function?.name !== name) issues.push("wrong tool name");
     let args: any;
-    try { args = JSON.parse(calls?.[0]?.function?.arguments); } catch { /* Invalid arguments fail below. */ }
-    const valid = calls?.length === 1 && calls[0].type === "function" && typeof calls[0].id === "string" && calls[0].id.length > 0 && calls[0].function?.name === name && args && Object.keys(args).length === 1 && args[shell ? "command" : "token"] === expected[shell ? "command" : "token"];
-    if (!valid) return result(false, `Expected one ${name} tool call with the exact test argument. Received ${calls?.length ?? 0} calls. Reply: ${text.slice(0, 800)}`);
+    try { args = JSON.parse(call?.function?.arguments); } catch { issues.push("arguments are not valid JSON"); }
+    if (args !== undefined) {
+      if (!args || typeof args !== "object" || Array.isArray(args)) issues.push("arguments are not a JSON object");
+      else if (Object.keys(args).length !== 1 || !Object.hasOwn(args, argument)) issues.push(`expected only the ${argument} argument`);
+      else if (typeof args[argument] !== "string") issues.push(`${argument} is not a string`);
+      else if (args[argument] !== expected) issues.push(`${argument} value did not match`);
+    }
+    if (issues.length) return invalidCall(issues.join(", "));
     if (kind !== "tool-roundtrip") return result(true, `One valid ${name} tool call with matching arguments. No command was executed.`);
     // The receipt is generated AFTER the call; only the tool result reveals it.
     const receipt = `receipt_${randomUUID().replaceAll("-", "")}`;

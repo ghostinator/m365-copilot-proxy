@@ -8,6 +8,24 @@ import { promisify } from "node:util";
 import { join, dirname } from "node:path";
 const execute = promisify(execFile);
 
+function stageSupervisedRestart() {
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      clearTimeout(timeout);
+      process.off("message", acknowledge);
+      process.off("disconnect", disconnected);
+      if (error) reject(error);
+      else resolve();
+    };
+    const acknowledge = message => { if (message === "m365-restart-ready") finish(); };
+    const disconnected = () => finish(new Error("Supervisor disconnected during restart"));
+    const timeout = setTimeout(() => finish(new Error("Supervisor did not acknowledge restart")), 5000);
+    process.on("message", acknowledge);
+    process.once("disconnect", disconnected);
+    process.send("m365-restart", error => { if (error) finish(error); });
+  });
+}
+
 export function serviceController({ root, launcher, dataDir, instance }) {
   const updates=new Updates({root,dataDir,version:instance.version});
   async function windows(action) {
@@ -31,6 +49,11 @@ export function serviceController({ root, launcher, dataDir, instance }) {
           await execute('systemctl',['--user','--no-block','restart',service.unit],{timeout:10000,maxBuffer:65536});
           return;
         }
+      }
+      if (!action && process.env.M365_SUPERVISOR_PID === String(process.ppid) && process.connected) {
+        await stageSupervisedRestart();
+        process.emit("SIGTERM");
+        return;
       }
       let updateFile;
       if(action){const next=updates.prepare(action),old={...verifyRelease(root),source:"local"};updateFile=join(updates.folder,"handoff-"+randomUUID()+".json");writeFileSync(updateFile,JSON.stringify({old,next,pid:instance.pid,nonce:instance.nonce,data:dataDir,startup:await this.status()}),{mode:0o600})}

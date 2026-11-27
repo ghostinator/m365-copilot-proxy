@@ -162,7 +162,7 @@ missing. Separate addresses can belong to different proxy processes.
 
 SQLite stores completed request metadata, requested/served model, recognized
 client software, source IP, status, duration, bytes, error diagnostics and explicit
-check reports. Retention is unlimited. Display limits are top-50 rankings,
+check reports. Request retention is unlimited by default. Display limits are top-50 rankings,
 latest-100 current requests and 20/50/100-row saved/error pages. The emergency
 outage buffer is 10,000 records; it is not a retention limit. Writes batch for up
 to 500 ms/100 records. Normal chat content/headers/queries are excluded; bounded
@@ -312,14 +312,21 @@ Requests combines live/queued requests and saved history in one scrollable view.
 Request-type and application-key filters query the complete saved history. Clients
 adds application/model/served-route usage; Settings lists safe key metadata.
 
+To require a key on an existing listener, check recent application attribution
+in **Requests** and configure any remaining keyless clients. From each client,
+verify its existing credentials with the local `GET /v1/models` endpoint after
+enabling required mode. The endpoint uses no Copilot quota. An unauthenticated
+request should return HTTP 401.
+
 
 ## Dashboard management (0.10.0)
 
 See [dashboard management](dashboard-operations.md) for host-issued operator grants,
 Windows sign-in startup and safe restart. `m365-proxy service disable` disables the
 sign-in task without stopping the current proxy. Startup readiness uses the configured
-listener address, including Tailnet-only/IPv6 binds. The detached restart helper
-starts the same launcher under its watchdog only after the old process exits cleanly.
+listener address, including Tailnet-only/IPv6 binds. A supervised proxy asks its
+existing supervisor to replace the process after it exits. A foreground proxy uses
+a detached helper to start a replacement under the same launcher and data directory.
 Check `service-logs` and `restart-error.log` if replacement startup fails. Exit 78
 still requires `m365-proxy login` locally. A stopped dashboard must be started from
 the host with `service start` or `serve`.
@@ -327,7 +334,9 @@ the host with `service start` or `serve`.
 
 ## History management (0.11.0)
 
-[History management](history-management.md) covers full-history JSON/CSV exports, private online backups, integrity/checksum verification, explicit stopped-host restore, safety backups and maintenance recovery. Retention remains unlimited.
+[History management](history-management.md) covers full-history JSON/CSV exports,
+verified online backups, explicit stopped-host restore, safety backups and
+retention settings for request history and scheduled snapshots.
 
 ## Storage planning and metrics (0.14.0)
 
@@ -335,8 +344,8 @@ See [observability](observability.md) for disk-growth estimate semantics and opt
 Prometheus setup. Add metricsEnabled: true to the existing server.json without
 replacing other settings, or launch with M365_METRICS=1, then fresh stop/start.
 Environment overrides take precedence and detached restarts inherit them. Disabled
-by default; existing application-key/origin policy applies and keys stay optional.
-Scrapes are excluded from activity. Retention remains unlimited.
+by default. Existing application-key and origin policies apply. Scrapes are
+excluded from activity.
 
 
 ## Notification delivery (0.17.0)
@@ -352,8 +361,9 @@ For remote administrator password setup and host recovery, see
 Windows archives include a bundled-runtime m365-proxy.cmd launcher.
 
 [Scheduled backups](history-management.md#scheduled-backups-0200) are opt-in and
-require a running proxy. Normal shutdown drains a scheduled copy; forced exit may
-leave a backup lock. No automatic lock deletion or history retention is enabled.
+require a running proxy. Normal shutdown drains a scheduled copy. Forced exit may
+leave a backup lock that needs host inspection. On successful runs the scheduler
+keeps the newest seven scheduled snapshots by default.
 
 
 ## Storage footprint and optional capacity threshold (0.21.0)
@@ -368,7 +378,7 @@ and the storage rule must also be enabled. It uses the normal sustain time and s
 notification routing. Existing settings load with threshold 0, so upgrades do not
 activate this check. Unknown capacity does not clear an incident. The shared-volume
 reading includes other programs, and notification delivery still requires a healthy
-running proxy and alert store. Unlimited retention remains unchanged.
+running proxy and alert store.
 
 
 ## Per-model monitoring (0.22.0)

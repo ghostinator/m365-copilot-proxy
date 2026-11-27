@@ -22,11 +22,26 @@ function capture(name, chunk) {
   catch { stopping = true; child?.kill(); process.stderr.write("Cannot write service logs; check disk space and permissions\n"); process.exitCode = 1; }
 }
 function launch() {
-  child = spawn(process.execPath, [launcher, "serve"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  child = spawn(process.execPath, [launcher, "serve"], {
+    windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"],
+    env: { ...process.env, M365_SUPERVISOR_PID: String(process.pid) },
+  });
+  const launched = child;
+  let restartRequested = false;
+  launched.on("message", message => {
+    if (message !== "m365-restart" || stopping || restartRequested) return;
+    restartRequested = true;
+    launched.send("m365-restart-ready", error => { if (error) restartRequested = false; });
+  });
   child.stdout.on("data", data => capture("stdout.log", data));
   child.stderr.on("data", data => capture("stderr.log", data));
   child.on("error", error => { capture("stderr.log", String(error)); stopping = true; process.exitCode = 1; });
-  child.on("exit", (code, signal) => {
+  child.on("close", (code, signal) => {
+    if (!stopping && restartRequested) {
+      failures = 0;
+      launch();
+      return;
+    }
     if (!stopping && code !== 0 && code !== 78 && failures++ < maxRestarts) {
       capture("stderr.log", `[supervisor] child failed (${code ?? signal}); restarting in 5 seconds (${failures}/${maxRestarts})\n`);
       if (!stopping) restartTimer = setTimeout(launch, 5000);

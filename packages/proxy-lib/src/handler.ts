@@ -1,4 +1,4 @@
-import { SessionPool } from "./session-pool.js";
+import { SessionPool, type ConversationState } from "./session-pool.js";
 import { compileToolContracts, ToolContractError } from "./tool-validation.js";
 import { stripSchemaKeyword } from "./messages-adapter.js";
 import { recordUsageObservation } from "./usage-observations.js";
@@ -204,10 +204,10 @@ export function executedOnlyFirstNote(fabricated: boolean, droppedCalls: number,
  *  opening paragraph: a give-up announces itself there, and everything after
  *  is document content ("if you can't access the API…") that must not trip a
  *  forcing retry. */
-function parseReply(text: string, tools: Parameters<typeof parseToolCalls>[1]): { parsed: ParseResult; judged: string | null } {
+export function parseReply(text: string, tools: Parameters<typeof parseToolCalls>[1], logDocument = true): { parsed: ParseResult; judged: string | null } {
   const parsed = parseToolCalls(text, tools);
   if (isProseDocument(parsed, text, tools)) {
-    log.info(`Response is a prose document (${parsed.toolCalls.length} embedded fences), returning as text instead of executing`);
+    if (logDocument) log.info(`Response is a prose document (${parsed.toolCalls.length} embedded fences), returning as text instead of executing`);
     const opening = text.split("```")[0].trim().split(/\n\s*\n/)[0];
     return { parsed: { hasToolCalls: false, toolCalls: [], textContent: text }, judged: opening };
   }
@@ -269,13 +269,19 @@ export async function handleChatCompletion(
   catch (error: any) { opts.activity?.diagnostic("proxy_busy", error.message, error.stack); opts.activity?.result(opts.signal?.aborted ? 499 : 503); return jsonResponse(opts.signal?.aborted ? 499 : 503, { error: { message: error.message, type: "proxy_busy" } }); }
   opts.activity?.admitted();
   let streaming = false;
+  let recording: ReturnType<NonNullable<RequestTrace["recordConversation"]>> | undefined;
   try {
-    const response = await handleLocked(body, pool, toolContracts, { ...opts, ownStream: () => { streaming = true; }, release, cancel: () => cancellation.abort() });
+    const conv = pool.resolve(body.messages, body.tools, JSON.stringify([opts.callerId ?? "local", opts.conversationId ?? body.conversation_id ?? "", body.tool_choice ?? "auto"]));
+    const { conversation_id: _clientConversationId, ...recordedInput } = body;
+    recording = opts.activity?.recordConversation?.(conv, recordedInput);
+    const response = await handleLocked(body, pool, conv, toolContracts, { ...opts, recordParserInput: recording?.parserInput, ownStream: () => { streaming = true; }, release, cancel: () => cancellation.abort() });
     if (!streaming) { opts.activity?.result(response.status); if (response.status >= 400) opts.activity?.errorBody(await response.clone().text()); }
-    return response;
+    return recording?.wrap(response, () => opts.activity?.route() ?? null) ?? response;
   } catch (error) {
     opts.activity?.diagnostic("unhandled_error", error instanceof Error ? error.message : "Unhandled request failure", error instanceof Error ? error.stack : undefined);
-    opts.activity?.result(opts.signal?.aborted ? 499 : 500);
+    const status = opts.signal?.aborted ? 499 : 500;
+    opts.activity?.result(status);
+    recording?.fail(status);
     throw error;
   } finally { if (!streaming) release(); }
 }
@@ -283,11 +289,11 @@ export async function handleChatCompletion(
 async function handleLocked(
   body: ChatBody,
   pool: SessionPool,
+  conv: ConversationState,
   toolContracts: ReturnType<typeof compileToolContracts>,
-  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; ownStream: () => void; release: () => void; cancel: () => void },
+  opts: { signal?: AbortSignal; conversationId?: string; callerId?: string; activity?: RequestTrace; recordParserInput?: (text: string) => void; ownStream: () => void; release: () => void; cancel: () => void },
 ): Promise<Response> {
   body = structuredClone(body);
-  const conv = pool.resolve(body.messages, body.tools, JSON.stringify([opts.callerId ?? "local", opts.conversationId ?? body.conversation_id ?? "", body.tool_choice ?? "auto"]));
   const { session } = conv;
   const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = body.model;
@@ -737,6 +743,7 @@ async function handleLocked(
     let fullText = stopAtFabricatedResult(result.fullText);
 
     log.debug("Raw response (tool mode):", trunc(fullText, 1000));
+    opts.recordParserInput?.(fullText);
     let { parsed, judged } = parseReply(fullText, body.tools);
     log.info(`Parse result: hasToolCalls=${parsed.hasToolCalls}, count=${parsed.toolCalls.length}`);
 
@@ -775,6 +782,7 @@ async function handleLocked(
       if ("error" in retry) return { kind: "error", resp: retry.error };
       conv.sentMessageCount = body.messages.length;
       fullText = stopAtFabricatedResult(retry.fullText);
+      opts.recordParserInput?.(fullText);
       ({ parsed, judged } = parseReply(fullText, body.tools));
       log.info(`After forcing retry: hasToolCalls=${parsed.hasToolCalls}, count=${parsed.toolCalls.length}`);
     }

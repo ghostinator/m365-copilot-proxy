@@ -2,6 +2,57 @@
 
 > **Historical log.** Environment variables named here (for example `M365_KEEP_FEWSHOT`, `M365_MODEL`, `M365_ENABLE_DEVICE_CODE`, `M365_AGENT_VARIANT`) were experiment switches and may no longer exist. The current list is in [configuration.md](configuration.md).
 
+## November 26 GPT-6.2 Sol follow-up
+
+Microsoft announced the November 20 rollout of GPT-6.2 Sol to eligible Copilot Chat
+users. One operator reported seeing it alongside GPT-6 in the Office web picker
+and hitting a daily limit on November 25. [Microsoft rollout announcement](https://techcommunity.microsoft.com/blog/microsoft-copilot-blog/available-today-openais-gpt-6-2-sol-and-gpt-6-2-astra-in-microsoft-copilot/4574229)
+
+**Hypothesis.** GPT-6.2 Sol has a distinct route and a daily allowance exposed
+through `throttling.metering`. Unknown-tone rejection would rule out the tested
+route. A successful turn without a distinct allowance would leave the quota
+mechanism open.
+
+**Result (one turn, service `1.0.03611.67938`).** The Windows Node probe used
+`scripts/research/_probe-chat.mjs` with one temporary, agent-less turn on
+`OfficeWebPaidCopilot` / `Premium`. The candidate tone `Gpt_62_Sol_Reasoning`
+returned `Success` via `DeepLeo` and echoed the prompt marker. The reply named
+GPT-6 without a minor version. The final item reported these remaining
+allowances:
+
+| Metering key | Remaining |
+| --- | ---: |
+| `GPT62SolQueryDaily` | 39 |
+| `GPT62SolQueryWeekly` | 68 |
+| `GPT62SolQueryDailyWord` | 40 |
+| `GPT62SolQueryWeeklyWord` | 75 |
+
+This establishes that the tested route accepts the tone and exposes GPT-6.2 Sol
+allowances for this account. Starting allowances, decrement, reset times,
+included-scenario behavior and tool use remain unverified. The Windows probe
+resolved `ws` from the core package for this run because the helper references
+an older install path.
+
+Later same-account dashboard checks recorded 11 GPT-6.2 Sol upstream attempts.
+Shell tools, the tool round trip, streaming, JSON and multi-turn recall passed
+their synthetic checks. The function check got one call that failed exact
+argument or call validation. The instructions check received a generic refusal.
+The account reported 27 daily and 56 weekly remaining. These are pass/fail
+observations for those checks, with no claim about a live client or reset time.
+
+**Passive reset check.** Compare fresh paid-route readings that bracket a UTC
+midnight on a non-Monday and then the Monday boundary. A fresh increase before
+Monday rules out a Monday-only refill for the affected balance under those
+conditions. Model info records the last observed increase for each balance.
+An expired dashboard reading and a locally calculated retry time do not count
+as fresh evidence. The next comparison can use normal traffic.
+
+**First passive observation.** Model Info recorded the daily allowance increasing
+from 27 at 2026-11-26 23:53:15 UTC to 40 at 2026-11-27 00:04:49 UTC during normal
+paid-route usage on this account. The interval includes UTC midnight on a
+non-Monday. One crossing brackets a daily increase and leaves the exact reset
+instant and weekly schedule open. No additional probe turns were sent.
+
 ## October 26 implementation/live follow-up
 
 Evidence and sample sizes: [research verification](research/research-verification-2026-10-26.md).

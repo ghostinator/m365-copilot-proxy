@@ -40,6 +40,51 @@ Failures recorded by older versions retain their status/client metadata but may
 have no detailed reason. Client-only errors that never reach the proxy are not
 observable. An empty filtered list does not mean every client succeeded.
 
+## Record one conversation
+
+Unlock operator access and open **Requests**. **Record next conversation** arms
+capture for the next admitted client chat. An optional model filter selects the
+first request. Further turns follow the same proxy conversation, including model
+switches. Dashboard model checks are outside this capture.
+
+The recording includes the normalized chat payload, returned JSON or SSE,
+request IDs, and served routes. This gives Responses and Anthropic Messages
+clients the same diagnostic format. The recorder limits each request and
+response, marks truncation, and stops after ten minutes, 12 turns, or the file
+size limit. Use **View transcript** to read assistant replies and expand each
+turn's captured request and response in the dashboard. Open the transcript
+again to include turns captured since you last viewed it. Use **Stop recording**
+to end capture early or **Download recording** to export the turns collected so far.
+
+The standalone proxy keeps the latest capture in its private data directory for
+up to 24 hours. A new recording replaces the previous one. Content is filtered
+for common credential formats and inline data. Treat downloads as private since
+prompts, replies, and tool results can contain sensitive text. Recording starts
+off after service restart. An existing unexpired capture remains downloadable.
+
+### Replay a tool reply offline
+
+With operator access unlocked, open **Requests** and choose **Replay tool parser**
+under **Conversation recording**. The report appears below the recording
+controls for the latest retained recording.
+
+New recordings can retain up to three inputs to the tool parser per turn, plus
+the tool definitions and tool choice from that call. The recorder retains a
+sample only if it fits within 4 KiB and the credential filters leave it intact.
+Larger or scrubbed samples are marked unavailable. Earlier exports and turns
+that bypassed tool parsing report that they have no parser input.
+
+To replay a downloaded export, run this from the checkout with the proxy library built.
+
+```powershell
+node scripts/replay-conversation.mjs "$env:USERPROFILE\Downloads\m365-conversation-recording.json"
+```
+
+The report shows tool counts, declared tool names, missing required calls and
+schema errors using the current parser and validator. It covers parsing and
+validation before the live handler's retry, pruning and rewrite decisions. The
+command works without a running proxy, sends no requests, and executes no tools.
+
 ## Local debug logging
 
 | Setting | Behavior |

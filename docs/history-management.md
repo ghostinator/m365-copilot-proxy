@@ -70,11 +70,11 @@ m365-proxy history list
 m365-proxy history verify <backup-id>
 ```
 
-CLI online backup captures committed database rows; recent process-buffered records
-may not yet have flushed. No model request, retention limit or
-automatic deletion is enabled. Requests **and backups** retain data indefinitely.
-Monitor disk use and keep sufficient free space for snapshots and a restore stage.
-Very large databases may exceed the current 30-second verification-worker deadline.
+The CLI captures committed database rows. Recent process-buffered records may
+still be pending. Manual backups are kept until you remove them. See
+[scheduled backup retention](#scheduled-backups-0200) for separate cleanup rules.
+Monitor disk use and leave room for snapshots and a staged restore. Very large
+databases may exceed the 30-second verification deadline.
 
 ## Restore deliberately, while stopped
 
@@ -131,7 +131,7 @@ is never an application/admin key or filesystem path. At most four backup downlo
 can be preparing, pending or active. Transfer uses a verified file descriptor and
 64 KiB streaming, with cancellation and a ten-minute limit; no whole-file buffering
 on the server. Pending descriptors close on expiry. The managed source snapshot is
-left intact; no retention/deletion or off-host upload runs automatically.
+left intact by the download.
 
 Downloads contain activity only, including saved client IPs, labels, diagnostic
 records, timings, rollups and model reports. They exclude account secrets, API keys,
@@ -174,6 +174,10 @@ backup/maintenance lock automatically. Inspect the host inventory/locks after a 
 before recovery. A completed copy whose result could not be committed may appear in
 the backup inventory even when its schedule run is marked interrupted.
 
-Scheduled backups are pruned: after each successful scheduled run only the newest `M365_BACKUP_KEEP` (default 7) scheduled backups are kept; manual backups, request history and event data are never pruned. Other retention remains unlimited unless `M365_REQUEST_RETENTION_DAYS` is set, which deletes per-request rows older than that many days (hourly and lifetime totals are kept). No snapshot cleanup, automatic restore, encryption,
-off-host destination or whole-account backup is enabled. Monitor disk usage and
-copy verified snapshots/manifests off-host as needed.
+After a successful scheduled run, the proxy keeps the newest `M365_BACKUP_KEEP`
+scheduled snapshots (default seven). This setting covers scheduled snapshots
+only. Manual backups and event data are kept indefinitely. Request history is
+also kept indefinitely unless `M365_REQUEST_RETENTION_DAYS` is set. It removes
+per-request rows older than that many days and preserves hourly and lifetime totals.
+Monitor disk usage and copy verified snapshots and their manifests to trusted
+off-host storage as needed.

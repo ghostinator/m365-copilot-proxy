@@ -4,7 +4,7 @@ import { backupScheduleSettings } from "./backup-scheduler.js";
 import { backupDownloads } from "./backup-downloads.js";
 import { administratorPassword } from "./operator-password.js";
 import { diagnosticText } from "./error-diagnostics.js";
-import { activityQuery } from "./activity-schema.js";
+import { activityQuery, CHAT_ENDPOINTS } from "./activity-schema.js";
 import { alertSettings } from "./alert-store.js";
 import { notificationDestination } from "./notification-schema.js";
 import { historyDownloads } from "./history-export.js";
@@ -12,11 +12,17 @@ import { z } from "zod/v4";
 import { operatorAccess, type OperatorAccess } from "./operator-access.js";
 import { proxyApiKeys, type ApiKeyStore } from "./api-keys.js";
 import { serviceCommand } from "./service-control.js";
-import { boundedBytes, requestSignal, createLogger } from "@m365-copilot/core";
+import { replayRecording } from "./replay-recording.js";
+import { modelCheckState } from "./model-checks.js";
+import { boundedBytes, requestSignal, createLogger, getAvailableModels, modelRouteChanges, ModelRouteReloadError } from "@m365-copilot/core";
 import type { HttpActivity } from "./http-activity.js";
 
 const historyLog = createLogger("operator-history");
 const command = z.discriminatedUnion("action", [
+  z.object({ action: z.enum(["conversation-recording-status", "conversation-recording-stop", "conversation-recording-export", "conversation-recording-replay"]) }).strict(),
+  z.object({ action: z.literal("conversation-recording-arm"), model: z.string().max(96).refine(model => getAvailableModels().includes(model)).optional() }).strict(),
+  z.object({ action: z.literal("model-routes-preview") }).strict(),
+  z.object({ action: z.literal("model-routes-reload"), revision: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
   z.object({action:z.literal("profile-list")}).strict(),
   z.object({action:z.literal("profile-set"),keyId:z.uuid(),model:z.string().max(96)}).strict(),
   z.object({action:z.literal("profile-remove"),keyId:z.uuid()}).strict(),
@@ -68,6 +74,31 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
       return result ? Response.json(result, { headers }) : Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
     }
     if (!access.allows(req)) return Response.json({ error: { message: "Management is locked. Sign in with the administrator password, or use a host grant for first-time setup/recovery." } }, { status: 403, headers });
+    if (value.action === "model-routes-preview") return Response.json(modelRouteChanges(), { headers });
+    if (value.action === "model-routes-reload") {
+      const preview = modelRouteChanges();
+      if (value.revision !== preview.revision) throw new ModelRouteReloadError("The route file or live registry changed. Preview it again.");
+      if (activity.snapshot().live.some(item => CHAT_ENDPOINTS.some(path => path === item.endpoint) || item.endpoint === "/v1/proxy/model-check") ||
+          modelCheckState().runningModel) {
+        throw new ModelRouteReloadError("Wait for active and queued chats and model checks to finish, then preview again.");
+      }
+      if (preview.removed.length) {
+        const profiles = new ClientProfiles(dirname(keys.path)).snapshot(keys).profiles;
+        if (profiles.some(profile => preview.removed.includes(profile.defaultModel))) {
+          throw new ModelRouteReloadError("A route marked for removal is a client profile default. Change that profile before reloading.");
+        }
+      }
+      return Response.json(modelRouteChanges(value.revision), { headers });
+    }
+    const recorder = activity.sources.conversationRecorder;
+    if (value.action === "conversation-recording-status") return Response.json(recorder.status(), { headers });
+    if (value.action === "conversation-recording-arm") return Response.json(recorder.arm(value.model), { headers });
+    if (value.action === "conversation-recording-stop") return Response.json(recorder.stop(), { headers });
+    if (value.action === "conversation-recording-export") return Response.json({ recording: recorder.exportData() }, { headers });
+    if (value.action === "conversation-recording-replay") {
+      const recording = recorder.exportData();
+      return Response.json({ replay: recording ? replayRecording(recording) : null, recordingStartedAt: recording?.startedAt ?? null }, { headers });
+    }
     if(value.action==='profile-list')return Response.json(new ClientProfiles(dirname(keys.path)).snapshot(keys),{headers});
     if(value.action==='profile-set'||value.action==='profile-remove')return Response.json(new ClientProfiles(dirname(keys.path)).set(value.keyId,value.action==='profile-set'?value.model:null,keys),{headers});
     if (value.action === "admin-password") { await access.password.set(value.password); return Response.json({ updated: true, sessionsRevoked: true }, { headers }); }
@@ -96,6 +127,10 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     if (value.action === "key-mode") { keys.mode(value.required); return Response.json({ updated: true, required: keys.status().required }, { headers }); }
     return Response.json(await serviceCommand(value.action, activity, "version" in value?value.version:undefined), { status: ["restart","update-apply","update-rollback","update-stage"].includes(value.action) ? 202 : 200, headers });
   } catch (error) {
+    if (value.action.startsWith("model-routes-")) {
+      return Response.json({ error: { message: error instanceof ModelRouteReloadError ? error.message : "Could not reload model-routes.json. Check the host configuration before trying again." } }, { status: 409, headers });
+    }
+    if (value.action.startsWith("conversation-recording-")) return Response.json({ error: { message: "Recording operation failed. Stop any active recording and check local storage before trying again." } }, { status: 409, headers });
     if(value.action.startsWith("profile-"))return Response.json({error:{message:"Profile operation failed. Choose an active named key and registered model; check host profile storage."}},{status:409,headers});
     if(value.action.startsWith("update-"))return Response.json({error:{message:"Update operation failed. Check the published platform assets, selected source, verified staged release, update lock and host storage. The current process was preserved unless a handoff was already accepted."}},{status:409,headers});
     if (value.action.startsWith("notifications-")) return Response.json({ error: { type: "notification_operation_failed", message: "Notification operation failed. Check the selected destination, complete configuration, enablement, one-minute test cooldown and host storage. Saving or previewing never sends a message." } }, { status: 409, headers });

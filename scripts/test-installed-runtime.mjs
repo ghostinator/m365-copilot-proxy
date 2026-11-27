@@ -21,6 +21,12 @@ async function start(authenticated, extra = {}) {
   const reserve = createServer(); await new Promise(r => reserve.listen(0, "127.0.0.1", r));
   const port = reserve.address().port; await new Promise(r => reserve.close(r));
   const dir = mkdtempSync(join(tmpdir(), "m365-startup-"));
+  const customRoute = authenticated && !extra.M365_API_KEY;
+  if (customRoute) {
+    writeFileSync(join(dir, "model-routes.json"), JSON.stringify({ version: 1, routes: [
+      { id: "offline-catalog-check", tone: "Gpt_Offline_Check", scenario: "paid" },
+    ] }));
+  }
   if (authenticated) {
     const account = createHash("sha256").update(JSON.stringify(["offline", "offline"])).digest("hex");
     writeFileSync(join(dir, `quota-observations-${account}.json`), JSON.stringify({ version: 1, budgets: { opus: { at: Date.now(), daily: 12, weekly: 30 } }, route: { at: Date.now(), requested: "claude-opus", served: "claude-opus-4.5" } }));
@@ -61,7 +67,24 @@ async function start(authenticated, extra = {}) {
     assert(ready, 'Fixture server did not become ready within the startup deadline');
     const dashboard = await request(base + "/dashboard");
     assert.equal(dashboard.status, 200);
-    assert.match(await dashboard.text(), /M365 Copilot Proxy/);
+    const dashboardHtml = await dashboard.text();
+    assert.match(dashboardHtml, /M365 Copilot Proxy/);
+    assert.match(dashboardHtml, /id="get-model-info"/);
+    assert.match(dashboardHtml, /id="refresh-model-usage"/);
+    const infoOptions = { headers: extra.M365_API_KEY ? { authorization: `Bearer ${extra.M365_API_KEY}` } : {} };
+    if (extra.M365_API_KEY) assert.equal((await request(base + "/v1/proxy/model-info")).status, 401);
+    const modelInfo = await statusJson(await request(base + "/v1/proxy/model-info?range=5m", infoOptions));
+    assert.equal(modelInfo.usage.range, "5m");
+    assert(modelInfo.catalog.some(model => model.id === "gpt-6.2-sol" && model.tone === "Gpt_62_Sol_Reasoning"));
+    if (customRoute) {
+      const route = modelInfo.catalog.find(model => model.id === "offline-catalog-check");
+      assert.equal(route?.tone, "Gpt_Offline_Check");
+      assert.equal(route.scenario, "OfficeWebPaidCopilot");
+      assert.equal(route.toolAgent, false);
+      const catalog = await statusJson(await request(base + "/v1/models"));
+      assert(catalog.data.some(model => model.id === route.id));
+    }
+    assert.equal((await request(base + "/v1/proxy/model-info?range=100d", infoOptions)).status, 400);
     assert.equal((await request(base + "/dashboard-script")).status, 200);
     assert.equal((await request(base + "/v1/proxy/status")).status, extra.M365_API_KEY ? 401 : 200);
     const operator = await request(base + "/v1/proxy/status", { headers: extra.M365_API_KEY ? { authorization: `Bearer ${extra.M365_API_KEY}` } : {} });

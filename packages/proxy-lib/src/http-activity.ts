@@ -6,6 +6,7 @@ import { clientSoftware } from "./activity-schema.js";
 import { diagnosticText, errorPayload } from "./error-diagnostics.js";
 import { STATUS_CODES } from "node:http";
 import packageInfo from "../package.json" with { type: "json" };
+import type { ConversationRecorder } from "./conversation-recorder.js";
 
 type Kind = "models" | "chat" | "health" | "other";
 type Phase = "received" | "queued" | "preparing" | "upstream" | "streaming" | "completed" | "failed" | "cancelled";
@@ -31,6 +32,7 @@ export interface RequestTrace {
   diagnostic(type: string, message: string, stack?: string, code?: string): void;
   errorBody(text: string): void;
   route(): string | null;
+  recordConversation?(conversation: object, input: { model: string }): ReturnType<ConversationRecorder["begin"]>;
   chat(model: string, streamed: boolean): void;
   phase(value: Phase): void;
   admitted(): void;
@@ -40,7 +42,7 @@ export interface RequestTrace {
   result(status: number): void;
   output(bytes: number): void;
 }
-const ignored = new Set(["/dashboard", "/dashboard-script", "/v1/proxy/status", "/v1/proxy/checks", "/v1/proxy/metrics", "/v1/proxy/storage-history", "/favicon.ico"]);
+const ignored = new Set(["/dashboard", "/dashboard-script", "/v1/proxy/status", "/v1/proxy/checks", "/v1/proxy/model-info", "/v1/proxy/metrics", "/v1/proxy/storage-history", "/favicon.ico"]);
 const endpoints: Record<string, Kind> = { "/v1/models": "models", "/v1/chat/completions": "chat", "/health": "health", "/health/live": "health", "/health/ready": "health", "/v1/proxy/model-check": "other", "/v1/responses": "chat", "/v1/messages": "chat", "/messages": "other" };
 
 /** Bounded metadata only. No prompts, answers, headers, keys or query strings. */
@@ -109,6 +111,11 @@ export class HttpActivity {
       diagnostic: (type: string, message: string, stack?: string, code?: string) => { if (finished) return; event.diagnostic = { type: diagnosticText(type, 200), message: diagnosticText(message), ...((stack ?? event.diagnostic?.stack) ? { stack: diagnosticText(stack ?? event.diagnostic?.stack, 16000) } : {}), ...(code ? { code: diagnosticText(code, 200) } : {}), phase: event.phase }; },
       errorBody: (text: string) => { if (finished || event.diagnostic) return; const error = errorPayload(text); if (error) event.diagnostic = { type: diagnosticText(error.type,200), message: diagnosticText(error.message), ...(error.code ? { code: diagnosticText(error.code,200) } : {}), phase: event.phase }; },
       route: () => event.servedModel,
+      ...(kind === "chat" && method === "POST" && !selfCheck ? {
+        recordConversation: (conversation: object, input: { model: string }) => this.sources.conversationRecorder.begin({
+          conversation, requestId: event.id, model: input.model, input,
+        }),
+      } : {}),
       chat: (model: string, streamed: boolean) => { if (finished || validated) return; validated = true; event.model = knownModel(model); event.streamed = streamed; this.chat.validated++; if (streamed) this.chat.streamed++; else this.chat.nonStreamed++; },
       phase: (value: Phase) => { if (finished) return; event.phase = value; mark(value); if (value === "queued") queuedAt = Date.now(); },
       admitted: () => { if (finished) return; event.queueMs = Math.max(0, Date.now() - queuedAt); event.phase = "preparing"; mark("preparing"); },

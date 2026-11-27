@@ -4,6 +4,7 @@ import { BackupScheduler } from "./backup-scheduler.js";
 import { HistoryCursor } from "./history-export.js";
 import { HistoryBackups } from "./history-backups.js";
 import { ActivityDatabase } from "./activity-database.js";
+import { ConversationRecorder } from "./conversation-recorder.js";
 import { entry, activityQuery, sourceAddress, CHAT_ENDPOINT_SQL_IDS, type SavedRequest, type ActivityQuery } from "./activity-schema.js";
 import { createLogger } from "@m365-copilot/core";
 import { authenticationStatus } from "@m365-copilot/core";
@@ -25,7 +26,9 @@ export class RequestSources {
   readonly alerts: AlertMonitor;
   readonly backups: BackupScheduler;
   readonly storageHistory: StorageHistory;
+  readonly conversationRecorder: ConversationRecorder;
   constructor(private directory?: string) {
+    this.conversationRecorder = new ConversationRecorder(directory);
     this.storageHistory = new StorageHistory(directory);
     this.backups = new BackupScheduler(directory, () => this.backupStore().create(), undefined, id => this.backupStore().remove(id));
     this.alerts = new AlertMonitor(directory, (settings, now) => {
@@ -89,6 +92,10 @@ export class RequestSources {
       return { ...status, error: this.error ?? "Activity database could not be opened or read.", errorGroups: [], keyActivity: [], errors: [], errorHistory: { total: 0, offset: 0, limit: query.errorLimit }, startedAt: null, systems: [], recent: [], labels: Object.fromEntries<string>([]), modelActivity: [], modelChecks: [], range: query.range, from: null, to: new Date(now).toISOString(), summary: { total: 0, applicationRequests: 0, selfChecks: 0, chats: 0, models: 0, health: 0, other: 0, failed: 0, cancelled: 0, responseBytes: 0, systems: 0, averageDurationMs: null }, history: { total: 0, limit: query.limit, offset: 0 }, legacyUndated: 0, storage: { engine: "SQLite", retention: "unlimited", totalBytes: 0, databaseBytes: 0, walBytes: 0, sharedMemoryBytes: 0, storedRecords: 0, averageBytesPerRecord: null } };
     }
   }
+  modelUsage(range: string) {
+    this.flush();
+    return { ...this.open().modelUsage(range), pendingSave: !!this.pending.length, lostRecords: this.notSaved };
+  }
   exportCursor(options: Partial<ActivityQuery> = {}) {
     this.flush(); if (this.closed || this.pending.length) throw new Error("History is unavailable or has unsaved requests");
     const database = this.open();
@@ -103,5 +110,5 @@ export class RequestSources {
     this.flush(); if (!this.directory || this.closed || this.pending.length) throw new Error("A writable persistent history database is required");
     this.open(); return new HistoryBackups(this.directory);
   }
-  close() { this.storageHistory.close(); void this.backups.close(); this.alerts.close(); this.flush(); this.closed = true; this.database?.close(); this.database = undefined; }
+  close() { this.conversationRecorder.close(); this.storageHistory.close(); void this.backups.close(); this.alerts.close(); this.flush(); this.closed = true; this.database?.close(); this.database = undefined; }
 }

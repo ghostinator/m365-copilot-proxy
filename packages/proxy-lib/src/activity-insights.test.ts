@@ -15,6 +15,27 @@ function saved(durationMs = 100, at = now) {
 }
 const query = (value = {}) => activityQuery.parse(value);
 
+it("counts requested models across exact rolling windows and the archive", () => {
+  const db = new ActivityDatabase();
+  try {
+    const day = 86_400_000;
+    db.write([
+      { ...saved(100, now - 300_000), model: "gpt-6.2-sol", servedModel: "gpt-6.1-sol", upstreamAttempts: 2 },
+      { ...saved(100, now - 300_001), model: "gpt-6.2-sol", upstreamAttempts: 1, outcome: "error" },
+      { ...saved(100, now - 99 * day), model: "gpt-6.1-sol" },
+      { ...saved(100, now - 99 * day - 1), model: "gpt-6.1-sol" },
+      { ...saved(100, now), model: "gpt-6.2-sol", endpoint: "/v1/proxy/model-check", source: "self-check", upstreamAttempts: 1 },
+      { ...saved(100, now + 1), model: "gpt-6.2-sol" },
+    ].map(value => entry.parse(value)));
+    expect(db.modelUsage("5m", now).models).toEqual([
+      expect.objectContaining({ model: "gpt-6.2-sol", requests: 1, attempts: 2, checks: 1, checkAttempts: 1, fallbacks: 1 }),
+    ]);
+    expect(db.modelUsage("10m", now).models[0]).toMatchObject({ requests: 2, attempts: 3, failed: 1 });
+    expect(db.modelUsage("99d", now).models.find(row => row.model === "gpt-6.1-sol")?.requests).toBe(1);
+    expect(db.modelUsage("archive", now).models).toEqual([expect.objectContaining({ model: "gpt-6.1-sol", requests: 1 })]);
+  } finally { db.close(); }
+});
+
 it.each(['/v1/responses', '/v1/messages'])('includes %s in saved chat filters, totals and reliability', endpoint => {
   const directory = mkdtempSync(join(tmpdir(), 'm365-adapter-activity-'));
   const db = new ActivityDatabase(directory);

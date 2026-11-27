@@ -30,8 +30,8 @@ importers:
   packages/core:
     dependencies:
       '@azure/msal-node':
-        specifier: ^5.1.1
-        version: 5.1.1
+        specifier: ^7.1.0
+        version: 7.2.3
       otpauth:
         specifier: ^9.5.0
         version: 9.5.0
@@ -61,8 +61,8 @@ importers:
         specifier: workspace:*
         version: link:../proxy-lib
       srvx:
-        specifier: ^0.8.0
-        version: 0.8.16
+        specifier: ^0.11.13
+        version: 0.11.22
 
   packages/proxy:
     dependencies:
@@ -116,12 +116,12 @@ packages:
       zod:
         optional: true
 
-  '@azure/msal-common@16.4.0':
-    resolution: {integrity: sha512-twXt09PYtj1PffNNIAzQlrBd0DS91cdA6i1gAfzJ6BnPM4xNk5k9q/5xna7jLIjU3Jnp0slKYtucshGM8OGNAw==}
+  '@azure/msal-common@16.17.0':
+    resolution: {integrity: sha512-rNvtEm7Axzj18neIk0C8kjr1ZXbJsHkWDqGedCfOiLVBjSCxWBcbJ26/I7g9owoeGKUoyrOgs73cIk7WxLd9qA==}
     engines: {node: '>=0.8.0'}
 
-  '@azure/msal-node@5.1.1':
-    resolution: {integrity: sha512-71grXU6+5hl+3CL3joOxlj/AW6rmhthuTlG0fRqsTrhPArQBpZuUFzCIlKOGdcafLUa/i1hBdV78ZxJdlvRA+g==}
+  '@azure/msal-node@7.2.3':
+    resolution: {integrity: sha512-eRIo5XuQAJrubo4514gEnmREKI35045LItjucOEK/YNQYj3LhEpYEbBdqjlu/wmd9Rcqp2c3GJ4ynFoEqby3sg==}
     engines: {node: '>=20'}
 
   '@babel/generator@8.0.0-rc.2':
@@ -2382,8 +2382,8 @@ packages:
     resolution: {integrity: sha512-i5uvt8C3ikiWeNZSVZNWcfZPItFQOsYTUAOkcUPGd8DqDy1uOUikjt5dG+uRlwyvR108Fb9DOd4GvXfT0N2/uQ==}
     engines: {node: '>= 12'}
 
-  srvx@0.8.16:
-    resolution: {integrity: sha512-hmcGW4CgroeSmzgF1Ihwgl+Ths0JqAJ7HwjP2X7e3JzY7u4IydLMcdnlqGQiQGUswz+PO9oh/KtCpOISIvs9QQ==}
+  srvx@0.11.22:
+    resolution: {integrity: sha512-LqZxxBDMKuMAZzFzJnDCkFOrs9MZQZr0LvHiO/SuSZVdQaXD7xQ5UWTUxheJrQPve1qk9MG2B/yttUvJxw8egQ==}
     engines: {node: '>=20.16.0'}
     hasBin: true
 
@@ -2695,10 +2695,6 @@ packages:
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
-  uuid@8.3.2:
-    resolution: {integrity: sha512-+NYs2QeMWy+GWFOEm9xnn6HCDp0l7QBD7ml8zLUmJ+93Q5NF0NocErnwkTkXVFNiX3/fpC6afS8Dhb/gz7R7eg==}
-    hasBin: true
-
   vite@8.0.3:
     resolution: {integrity: sha512-B9ifbFudT1TFhfltfaIPgjo9Z3mDynBTJSUYxTjOQruf/zHH+ezCQKcoqO+h7a9Pw9Nm/OtlXAiGT1axBgwqrQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -2863,13 +2859,12 @@ snapshots:
     optionalDependencies:
       zod: 4.6.7
 
-  '@azure/msal-common@16.4.0': {}
+  '@azure/msal-common@16.17.0': {}
 
-  '@azure/msal-node@5.1.1':
+  '@azure/msal-node@7.2.3':
     dependencies:
-      '@azure/msal-common': 16.4.0
+      '@azure/msal-common': 16.17.0
       jsonwebtoken: 9.0.3
-      uuid: 8.3.2
 
   '@babel/generator@8.0.0-rc.2':
     dependencies:
@@ -4831,7 +4826,7 @@ snapshots:
 
   source-map@0.7.6: {}
 
-  srvx@0.8.16: {}
+  srvx@0.11.22: {}
 
   stackback@0.0.2: {}
 
@@ -5123,8 +5118,6 @@ snapshots:
   uqr@0.1.3: {}
 
   util-deprecate@1.0.2: {}
-
-  uuid@8.3.2: {}
 
   vite@8.0.3(@types/node@25.5.0)(esbuild@0.27.4)(jiti@2.7.0)(terser@5.48.0)(tsx@4.21.0):
     dependencies:

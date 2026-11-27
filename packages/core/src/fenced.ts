@@ -483,7 +483,7 @@ export function defaultFramingForTone(tone?: string): string | undefined {
   if (tone === "Claude_Sonnet_5") return SONNET_5_DEFAULT_FRAMING;
   if (tone === "Gpt_6_Reasoning") return "relay_batch";
   if (tone === "Gpt_6_Sol_Reasoning") return "relay_batch";
-  if (tone === "Gpt_61_Sol_Reasoning") return "relay_batch";
+  if (tone === "Gpt_61_Sol_Reasoning" || tone === "Gpt_62_Sol_Reasoning") return "relay_batch";
   return undefined;
 }
 

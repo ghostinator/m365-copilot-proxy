@@ -4,18 +4,18 @@ Open `http://127.0.0.1:4141/dashboard` after starting the proxy, or use the host
 port you configured. The dashboard is served by the proxy itself. It requires no
 separate web server or database installation.
 
-If you configured a proxy API key, enter it under **Settings → Connection**. The
-key stays in page memory; reloading clears it. Keyless operation is supported on
-every bind address. See [configuration and access](operations.md#configuration-and-security).
+If the proxy requires an API key, enter it under **Settings → Connection**.
+Reloading clears the key from page memory. Network listeners require a key by
+default. See [configuration and access](operations.md#configuration-and-security).
 
 ## Tabs and filters
 
 | Tab | Contents |
 | --- | --- |
 | Overview | Listener/version/PID/instance identity, readiness, token expiry, uptime, current-process HTTP/chat counters, saved summaries, performance charts, database size, observed budgets and fallback route. |
-| Requests | One scrollable live/saved request list with 20/50/100-row saved pages, pinned live/queued requests, application-key and request-type filters, and expandable inspectors. |
+| Requests | Live/saved requests with 20/50/100-row pages, pinned live/queued requests, filters, expandable inspectors and operator-only conversation diagnostics. |
 | Clients | Most active connection IPs, configured labels, this-device identification and requested/served-model usage by client software and named application keys. |
-| Models | Registered identifiers, selected-model capability tests, latest evidence, paged history and per-check sample summaries. |
+| Models | Registered identifiers, model usage and quota, operator route reload, selected-model capability tests and paged test history. |
 | Errors | Persistent failed/cancelled requests with expandable diagnostics, plus separate internal operational summaries. |
 | Settings | Optional API-key connection form, named-key inventory/management instructions and CLI recovery/startup instructions. |
 
@@ -40,10 +40,45 @@ interface addresses are labeled **This device**. Add friendly `sourceLabels` in
 `server.json` and restart; see [source configuration](operations.md#local-dashboard-and-client-setup).
 
 Client and model/client rankings show the top 50 combinations for the filters.
-That display limit does not limit storage. SQLite retains request and error
-records indefinitely. The database-size display includes WAL/shared-memory files;
-bytes per row include allocation/index overhead and are not a growth forecast.
+SQLite keeps request and error records indefinitely by default. The
+database-size display includes WAL/shared-memory files. Bytes per row include
+allocation and index overhead.
 See [storage, migration and backups](activity-database.md).
+
+## Model usage and info
+
+In **Models**, use **Refresh usage** to read saved request and upstream attempt
+counts grouped by requested model. Check attempts appear in their own column.
+Choose 5, 10, 15, 30 or 45 minutes, any whole hour or day from 1 to 99, the archive
+older than 99 days, or all time. The archive reads the same SQLite history and
+persists across restarts. An explicit `M365_REQUEST_RETENTION_DAYS` setting can
+remove old request detail.
+
+**Get model info** shows the registered route, the proxy's configured token
+limits, the tool-agent setting and the last observed quota for the selected
+model. Both buttons read local data and use zero Copilot turns. The read-only
+endpoint is `GET /v1/proxy/model-info?range=24h`. The usage history covers calls
+that passed through this proxy.
+
+Model info also shows the last observed daily and weekly allowance increases,
+with the two observation times. These come from normal upstream traffic and
+survive a restart. The timestamps bracket the increase. They do not establish
+the exact reset time.
+
+## Reload model routes
+
+After editing `model-routes.json` on the host, unlock operator access and open
+**Models**. Use **Preview route changes** to see the proposed additions, edits
+and removals. **Reload model routes** applies the preview to an idle proxy
+without restarting or using Copilot quota.
+See [model route configuration and validation](models.md#add-an-operator-verified-route).
+
+## Conversation recording and replay
+
+Unlock **Settings → Operator access**, then open **Requests → Conversation
+recording**. Record the next conversation or inspect an existing capture with
+**View transcript**, **Download recording · JSON**, or **Replay tool parser**.
+See [capture scope, expiration and privacy](logging.md#record-one-conversation).
 
 ## Run a selected capability check
 

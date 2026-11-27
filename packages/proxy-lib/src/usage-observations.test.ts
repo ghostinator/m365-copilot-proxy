@@ -8,6 +8,32 @@ const accountA = "a".repeat(64), accountB = "b".repeat(64);
 const at = Date.parse("2026-10-24T12:00:00Z");
 const metering = { ClaudeOpusQueryDaily: 39, ClaudeOpusQuery75: 74 };
 
+it("persists GPT Sol allowances reported in the final item across restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "m365-quota-sol-"));
+  new UsageObservations(dir).record(accountA, "gpt-6.2-sol", "gpt-6.2-sol", {
+    GPT61SolQueryDaily: 40, GPT61SolQueryWeekly: 75,
+    GPT62SolQueryDaily: 39, GPT62SolQueryWeekly: 68,
+  }, at);
+  const observation = new UsageObservations(dir).snapshot(accountA, at);
+  expect(observation.budgets["gpt-6.2-sol"]).toEqual({ at, daily: 39, weekly: 68 });
+  expect(observation.budgets["gpt-6.1-sol"]).toEqual({ at, daily: 40, weekly: 75 });
+});
+
+it("keeps observed allowance increases across a UTC boundary and a process restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "m365-quota-increase-"));
+  const before = Date.parse("2026-11-26T23:59:00Z"), after = before + 120_000;
+  const store = new UsageObservations(dir);
+  store.record(accountA, "gpt-6.2-sol", "gpt-6.2-sol", { GPT62SolQueryDaily: 3, GPT62SolQueryWeekly: 12 }, before);
+  store.record(accountA, "gpt-6.1-sol", "gpt-6.1-sol", null, after);
+  expect(store.snapshot(accountA, after).budgets["gpt-6.2-sol"]).toEqual({ at: before, weekly: 12 });
+  const restarted = new UsageObservations(dir);
+  restarted.record(accountA, "gpt-6.2-sol", "gpt-6.2-sol", { GPT62SolQueryDaily: 39, GPT62SolQueryWeekly: 11 }, after + 1);
+  expect(new UsageObservations(dir).snapshot(accountA, after + 1).increases?.["gpt-6.2-sol"]).toEqual({
+    daily: { from: 3, to: 39, fromAt: before, toAt: after + 1 },
+  });
+  expect(restarted.snapshot(accountB, after + 1).increases).toBeUndefined();
+});
+
 it("persists only allowlisted observations and keeps accounts isolated across restart", () => {
   const dir = mkdtempSync(join(tmpdir(), "m365-quota-"));
   const store = new UsageObservations(dir);

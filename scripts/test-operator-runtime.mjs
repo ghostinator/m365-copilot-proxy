@@ -8,10 +8,13 @@ import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-const root = resolve(import.meta.dirname, ".."), launcher = resolve(process.argv[2] || join(root, "packages/proxy/bin/m365-proxy.mjs"));
+const root = resolve(import.meta.dirname, "..");
+const options = process.argv.slice(2);
+const supervised = options.includes("--supervised");
+const launcher = resolve(options.find(option => option !== "--supervised") || join(root, "packages/proxy/bin/m365-proxy.mjs"));
 const data = mkdtempSync(join(tmpdir(), "m365-operator-runtime-"));
 const reservation = createServer(); await new Promise(r => reservation.listen(0, "127.0.0.1", r));
 const port = reservation.address().port; await new Promise(r => reservation.close(r));
@@ -32,7 +35,8 @@ legacyAlerts.exec(`CREATE TABLE settings(id INTEGER PRIMARY KEY,value TEXT NOT N
 CREATE TABLE incidents(id TEXT PRIMARY KEY,rule TEXT NOT NULL UNIQUE,opened_ms INTEGER NOT NULL,last_seen_ms INTEGER NOT NULL,acknowledged_ms INTEGER,evidence TEXT NOT NULL);
 CREATE TABLE events(seq INTEGER PRIMARY KEY,incident_id TEXT NOT NULL,rule TEXT NOT NULL,event TEXT NOT NULL,at_ms INTEGER NOT NULL,evidence TEXT NOT NULL);
 INSERT INTO events VALUES(17,'legacy-incident','failures','resolved',1,'legacy fixture');PRAGMA user_version=1;`);legacyAlerts.close();
-const child = spawn(process.execPath, [launcher, "serve"], { env, cwd: data, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+const serverArgs = supervised ? [join(dirname(launcher), "supervise.mjs"), launcher] : [launcher, "serve"];
+const child = spawn(process.execPath, serverArgs, { env, cwd: data, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 let logs = ""; child.stdout.on("data", d => logs += d); child.stderr.on("data", d => logs += d);
 async function ready(newPid) {
   for (let i = 0; i < 150; i++) {
@@ -100,6 +104,40 @@ try {
   assert.equal(profileStatus.apiKeys.required,false);
   assert.equal((await operator({action:"profile-remove",keyId:key.id})).status,200);
   console.log("PASS: application profile default through the actual HTTP parser, attribution and optional keys");
+
+  const routeFile = join(data, "model-routes.json");
+  const route = { id: "offline-imported-model", tone: "Gpt_5_5_Chat", scenario: "included" };
+  const writeRoutes = routes => writeFileSync(routeFile, JSON.stringify({ version: 1, routes }));
+  const previewRoutes = async () => {
+    const response = await operator({ action: "model-routes-preview" });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const reloadRoutes = revision => operator({ action: "model-routes-reload", revision });
+  const listedRoutes = async () => (await (await fetch(base + "/v1/models")).json()).data.map(model => model.id);
+  assert.equal((await operator({ action: "model-routes-preview" }, { "x-m365-operator": "" })).status, 403);
+  assert.equal((await previewRoutes()).missing, true);
+  writeRoutes([route]);
+  const previewedRoutes = await previewRoutes();
+  assert.deepEqual(previewedRoutes.added, [route.id]);
+  assert(!(await listedRoutes()).includes(route.id));
+  writeRoutes([{ ...route, scenario: "paid" }]);
+  assert.equal((await reloadRoutes(previewedRoutes.revision)).status, 409);
+  assert(!(await listedRoutes()).includes(route.id));
+  assert.equal((await reloadRoutes((await previewRoutes()).revision)).status, 200);
+  assert((await listedRoutes()).includes(route.id));
+  const refreshedModelInfo = await (await fetch(base + "/v1/proxy/model-info")).json();
+  assert.equal(refreshedModelInfo.catalog.find(model => model.id === route.id).scenario, "OfficeWebPaidCopilot");
+  assert.equal((await operator({ action: "profile-set", keyId: key.id, model: route.id })).status, 200);
+  writeRoutes([]);
+  const removal = await previewRoutes();
+  assert.deepEqual(removal.removed, [route.id]);
+  assert.equal((await reloadRoutes(removal.revision)).status, 409);
+  assert((await listedRoutes()).includes(route.id));
+  assert.equal((await operator({ action: "profile-remove", keyId: key.id })).status, 200);
+  assert.equal((await reloadRoutes(removal.revision)).status, 200);
+  assert(!(await listedRoutes()).includes(route.id));
+  console.log("PASS: protected route preview, stale confirmation, live model list and profile-safe removal");
 
   assert.equal((await operator({ action: "key-rename", id: key.id, label: "Renamed" })).status, 200);
   assert.equal((await operator({ action: "key-revoke", id: key.id })).status, 200);
@@ -186,6 +224,49 @@ try {
   const plan = await (await operator({ action: "backup-verify", id: backupId })).json(); assert.equal(plan.applied, false); assert.equal(plan.backup.verified, true);
   await assert.rejects(command("history", "restore", backupId, "--apply", "--confirm", backupId), /Stop the proxy/);
   console.log("PASS: complete JSON/CSV downloads, one-use capabilities, verified online backups and live-restore refusal (offline)");
+  assert.equal((await operator({ action: "conversation-recording-export" }, { "x-m365-operator": "" })).status, 403);
+  assert.equal((await operator({ action: "conversation-recording-replay" }, { "x-m365-operator": "" })).status, 403);
+  assert.deepEqual(await (await operator({ action: "conversation-recording-replay" })).json(), { replay: null, recordingStartedAt: null });
+  const armed = await operator({ action: "conversation-recording-arm", model: "gpt-6.2-sol" });
+  assert.equal(armed.status, 200);
+  assert.equal((await armed.json()).state, "armed");
+  const replayTools = [{ type: "function", function: { name: "proxy_probe", parameters: {
+    type: "object", properties: { token: { type: "string" } }, required: ["token"],
+  } } }];
+  const fixtureChat = (model, messages, stream = false) => fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: { "content-type": "application/json", "x-conversation-id": "offline-capture" },
+    body: JSON.stringify({ model, messages, stream, tools: replayTools, tool_choice: "auto" }),
+  });
+  const excluded = await fixtureChat("m365-copilot", [{ role: "user", content: "excluded synthetic conversation" }]);
+  assert.equal(excluded.status, 200);
+  await excluded.text();
+  const captureMessages = [{ role: "user", content: "capture synthetic opener" }];
+  const captured = await fixtureChat("gpt-6.2-sol", captureMessages);
+  assert.equal(captured.status, 200);
+  captureMessages.push((await captured.json()).choices[0].message, { role: "user", content: "capture synthetic follow-up" });
+  const followUp = await fixtureChat("gpt-6.2-sol", captureMessages, true);
+  assert.equal(followUp.status, 200);
+  assert.match(await followUp.text(), /\[DONE\]/);
+  const recordingState = await (await operator({ action: "conversation-recording-stop" })).json();
+  assert.equal(recordingState.state, "complete");
+  assert.equal(recordingState.turns, 2);
+  const recording = await (await operator({ action: "conversation-recording-export" })).json();
+  assert.match(JSON.stringify(recording), /capture synthetic opener/);
+  assert.match(JSON.stringify(recording), /capture synthetic follow-up/);
+  assert.doesNotMatch(JSON.stringify(recording), /excluded synthetic conversation/);
+  for (const turn of recording.recording.turns) {
+    assert.equal(JSON.parse(turn.parser.context.text).tools[0].function.parameters.properties.token.type, "string");
+    assert.equal(typeof turn.parser.inputs[0].text, "string");
+  }
+  const replayExport = join(data, "offline-recording.json");
+  writeFileSync(replayExport, JSON.stringify(recording.recording, null, 2));
+  const replay = await promisify(execFile)(process.execPath, [join(root, "scripts/replay-conversation.mjs"), replayExport], { timeout: 30_000, windowsHide: true });
+  const replayReport = JSON.parse(replay.stdout);
+  assert.deepEqual(replayReport.turns.map(turn => turn.outcome), ["inspected", "inspected"]);
+  assert.doesNotMatch(replay.stdout, /capture synthetic (opener|follow-up)/);
+  const dashboardReplay = await operator({ action: "conversation-recording-replay" });
+  assert.equal(dashboardReplay.status, 200);
+  assert.deepEqual(await dashboardReplay.json(), { replay: replayReport, recordingStartedAt: recording.recording.startedAt });
   // Exercise the actual detached handoff and watchdog, using the inherited offline fixture.
   assert.equal(before.backupSchedule.settings.enabled, false); assert.equal(existsSync(join(data,"backup-schedule.sqlite")), false);
   const schedule = await operator({ action:"backup-schedule-configure",settings:{enabled:true,intervalHours:1} }); assert.equal(schedule.status,200);
@@ -194,6 +275,10 @@ try {
   const scheduleDb=new DatabaseSync(join(data,"backup-schedule.sqlite")); scheduleDb.prepare("UPDATE settings SET next_ms=? WHERE id=1").run(Date.now()-1); scheduleDb.close();
   const restart = await operator({ action: "restart" }); assert.equal(restart.status, 202); await restart.text();
   const after = await ready(before.instance.pid); assert.notEqual(after.instance.id, before.instance.id);
+  if (supervised) assert.equal(child.exitCode, null, "Dashboard restart must keep the existing service supervisor alive");
+  const savedRecording = await (await operator({ action: "conversation-recording-export" })).json();
+  assert.deepEqual(savedRecording, recording);
+  console.log("PASS: operator-only capture follows one conversation across JSON and SSE, with a persistent export");
   assert.equal(after.apiKeys.required, false); assert.equal(after.apiKeys.keys[0].label, "Renamed"); assert(after.apiKeys.keys[0].revokedAt);
   let scheduledRuns;
   for(let i=0;i<80;i++){scheduledRuns=await(await operator({action:"backup-schedule-status",offset:0})).json();if(scheduledRuns.runs[0]?.status==="succeeded")break;await delay(100)}

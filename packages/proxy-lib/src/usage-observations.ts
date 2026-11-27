@@ -5,7 +5,11 @@ import { CONFIG_DIR, atomicWritePrivate, authenticationAccountKey, getAvailableM
 
 const observation = z.object({ at: z.number().finite(), daily: z.number().finite().nonnegative().optional(), weekly: z.number().finite().nonnegative().optional() });
 const route = z.object({ at: z.number().finite(), requested: z.string().max(100), served: z.string().max(100) });
-const schema = z.object({ version: z.literal(1), budgets: z.object({ opus: observation.optional(), "sonnet-5.5": observation.optional() }), route: route.optional() });
+const budgetNames = z.enum(Object.keys(METERED_BUDGETS) as MeteredBudget[]);
+const budgetsSchema = z.partialRecord(budgetNames, observation);
+const increase = z.object({ from: z.number().finite().nonnegative(), to: z.number().finite().nonnegative(), fromAt: z.number().finite(), toAt: z.number().finite() });
+const increasesSchema = z.partialRecord(budgetNames, z.object({ daily: increase.optional(), weekly: increase.optional() }));
+const schema = z.object({ version: z.literal(1), budgets: budgetsSchema, increases: increasesSchema.optional(), route: route.optional() });
 type State = z.infer<typeof schema>;
 // A count stays true until its budget resets: the daily one at UTC midnight, the weekly one on Monday 00:00 UTC.
 // The route is only a "last seen" record, so it ages out after a week.
@@ -45,20 +49,34 @@ export class UsageObservations {
     }
     const known = getAvailableModels();
     const route = this.state.route;
-    return { budgets, route: route && freshRoute(route.at, now) && known.includes(route.requested) && known.includes(route.served) ? { ...route, fallbackUsed: route.requested !== route.served } : null };
+    return { budgets, route: route && freshRoute(route.at, now) && known.includes(route.requested) && known.includes(route.served) ? { ...route, fallbackUsed: route.requested !== route.served } : null,
+      ...(this.state.increases ? { increases: this.state.increases } : {}) };
   }
   record(account: string | null, requested: string, served: string, metering?: Record<string, number> | null, now = Date.now()) {
     this.select(account);
     if (!account) return;
-    const current = this.snapshot(account, now);
-    this.state = { version: 1, budgets: current.budgets };
+    // Keep the raw previous observation after its dashboard window expires. A
+    // fresh upstream reading is required to observe an increase across a boundary.
+    delete this.state.route;
     const known = getAvailableModels();
     if (known.includes(requested) && known.includes(served)) this.state.route = { at: now, requested, served };
-    for (const [key, definition] of Object.entries(METERED_BUDGETS)) {
+    const valid = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+    for (const key of Object.keys(METERED_BUDGETS) as MeteredBudget[]) {
+      const definition = METERED_BUDGETS[key];
       const daily = metering?.[definition.daily];
       const weekly = metering?.[definition.weekly];
-      const valid = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
-      if (valid(daily) || valid(weekly)) this.state.budgets[key as MeteredBudget] = { at: now, ...(valid(daily) ? { daily } : {}), ...(valid(weekly) ? { weekly } : {}) };
+      if (!valid(daily) && !valid(weekly)) continue;
+      const previous = this.state.budgets[key];
+      if (previous && previous.at > now) continue;
+      const next = { at: now, ...(valid(daily) ? { daily } : {}), ...(valid(weekly) ? { weekly } : {}) };
+      for (const window of ["daily", "weekly"] as const) {
+        const from = previous?.[window], to = next[window];
+        if (previous && previous.at < now && from !== undefined && to !== undefined && to > from) {
+          const increases = this.state.increases ??= {};
+          (increases[key] ??= {})[window] = { from, to, fromAt: previous.at, toAt: now };
+        }
+      }
+      this.state.budgets[key] = next;
     }
     try { atomicWritePrivate(join(this.directory, `quota-observations-${account}.json`), JSON.stringify(this.state) + "\n"); }
     catch { log.error("Could not save quota observations; chat delivery is unaffected. Check data-directory permissions and disk space."); }

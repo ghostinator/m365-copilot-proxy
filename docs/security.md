@@ -27,7 +27,7 @@ Stored-credential sign-in launches a headless browser and types your password an
 
 ## Updates and supply chain
 - Release archives are verified against a SHA-256 checksum published with the same release, so trust rests on the release repository. Pin the repository you trust (`m365-proxy update` shows it).
-- GitHub Actions are pinned to commit SHAs. `pnpm audit --prod` is the runtime dependency check; `@azure/msal-node` needs a major upgrade to clear its advisory.
+- GitHub Actions are pinned to commit SHAs. Run `pnpm audit --prod` to check the locked runtime dependencies. The proxy uses MSAL Node 7 and can read existing MSAL 5 token caches.
 
 ## Reporting
 Report vulnerabilities privately to the repository owner rather than in a public issue.

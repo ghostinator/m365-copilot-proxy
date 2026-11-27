@@ -7,6 +7,7 @@ Which models the proxy exposes, how each routes, and the quirks of each.
 | `gpt-6-think-deeper` | Gpt_6_Reasoning | GPT-6 reasoning. **Needs a paid/premium Copilot seat** (see below); 30/30 on the bench (agent-less, `relay` framing). Defaults to `relay_batch`: 20/20 at 2.1 turns per task (relay: 3.2), 10/10 driving real pi |
 | `gpt-6-sol` | Gpt_6_Sol_Reasoning | GPT-6 Sol ("GPT 6.0 Sol" in the web UI). **Works on every account**, no paid seat needed; uses the tool agent only on a premium account (see below). Defaults to `relay_batch`: 40/40 on the bench with the agent, 60/60 without, 30/30 driving real pi, at 2.1 turns per bench task either way |
 | `gpt-6.1-sol` | Gpt_61_Sol_Reasoning | GPT-6.1 Sol ("GPT-6.1 Sol" in the web UI). **Works on every account**, and uses the tool agent only on a premium account, like `gpt-6-sol`. Defaults to `relay_batch`: 40/40 on the bench, 30/30 driving real pi, at 2.7 turns per bench task with the agent and 2.2 without, and without the agent it keeps out of its sandbox, which `gpt-6-sol` doesn't always (see below) |
+| `gpt-6.2-sol` | Gpt_62_Sol_Reasoning | Uses the paid scenario without the tool agent by default. One live turn succeeded and returned daily and weekly balances. Starts with `relay_batch` for tools. [Probe evidence](hypotheses.md#november-26-gpt-62-sol-follow-up) |
 | `gpt-5.6-think-deeper` | Gpt_5_6_Reasoning | GPT-5.6 reasoning — 27/30 on the bench, tied with `gpt-5.5-think-deeper` |
 | `gpt-5.6` / `gpt-5.6-quick` | Gpt_5_6_Chat | GPT-5.6 fast ("GPT 5.6 Quick response" in the web UI). **Weak at tool calling** — 7/30 on the bench (see below) |
 | `gpt-5.5-think-deeper` | Gpt_5_5_Reasoning | **Recommended default for agents/tool-calling** — 26/30 on the bench |
@@ -45,7 +46,46 @@ isn't directly comparable.
 > ⚠️ The **older** reasoning tones (`gpt-5.2`/`gpt-5.3`/`gpt-5.4` `*-think-deeper`, bare
 > `gpt-5.4`) route through M365's `DeepLeo` pipeline, which meta-analyzes the
 > injected prompt and can disengage from tools. Prefer `gpt-5.5-think-deeper`.
-> See [docs/m365-copilot-api.md](../m365-copilot-api.md) §5/§10.
+> See [protocol reference](m365-copilot-api.md) §5/§10.
+
+### Add an operator-verified route
+
+Put independently verified tone and scenario pairs in `model-routes.json` in the
+proxy's private data directory (`M365_DATA_DIR`, or `~/.config/opencode-m365` by
+default). Use a unique model ID. This example adds an alias for a built-in route.
+
+```json
+{
+  "version": 1,
+  "routes": [
+    { "id": "local-gpt-62-sol", "tone": "Gpt_62_Sol_Reasoning", "scenario": "paid" }
+  ]
+}
+```
+
+The `paid` scenario uses `OfficeWebPaidCopilot` and `Premium`. The `included`
+scenario uses `OfficeWebIncludedCopilot` and `Starter`. The account needs the
+corresponding Microsoft access. Imported routes use the agent-less path by
+default and respect `M365_FORCE_AGENT`, `M365_SCENARIO` and `M365_LICENSE_TYPE`.
+
+Unlock operator access in **Settings** and open **Models**. Select **Preview
+route changes** to validate the host file and list added, changed and removed IDs.
+Select **Reload model routes** to apply the preview. If either the file or active
+registry changes before you apply, preview it again. If chat requests or model
+checks are active or queued, wait until the proxy is idle. If a client profile
+uses an ID you want to remove, change the profile
+first. Successful changes appear in the dashboard and `/v1/models` without a
+service restart. Update client configurations separately if they cache model IDs.
+
+Use `{"version":1,"routes":[]}` to remove all imported routes. If the file is
+missing or invalid during reload, the proxy retains the current routes.
+An unchanged valid preview requires no action.
+
+The proxy accepts up to 100 routes and a 64 KiB file. Duplicate IDs, built-in IDs,
+retired tones, extra fields, or a malformed catalog reject the whole file. Startup
+logs report an invalid file and the proxy continues with the built-in catalog.
+Preview and reload use the local file without contacting Microsoft. They do
+not discover models or establish account access or tool compatibility.
 
 ### GPT-5.6 chat (`gpt-5.6` / `gpt-5.6-quick`) — newer, and worse at agentic work
 

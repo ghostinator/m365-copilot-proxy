@@ -3,8 +3,95 @@ import { createApp } from "./index.js";
 import { activePriorityAccessExhaustion, notePriorityAccessExhausted, resetPriorityAccessState } from "@m365-copilot/core";
 import { createContext, runInContext } from "node:vm";
 import { dashboardResponse } from "./dashboard.js";
+import { conversationRecordingScript } from "./dashboard-conversation-recorder.js";
+import { modelInfoScript } from "./dashboard-model-info.js";
 
 afterEach(() => { vi.unstubAllEnvs(); resetPriorityAccessState(); });
+
+it("offers route reload only after preview and forgets the confirmation when locking", async () => {
+  const elements = new Map<string, any>();
+  const node = () => ({
+    hidden: false, disabled: false, textContent: "", children: [] as unknown[], listeners: {} as Record<string, Function>,
+    addEventListener(event: string, callback: Function) { this.listeners[event] = callback; },
+    replaceChildren(...children: unknown[]) { this.children = children; },
+  });
+  const el = (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
+  let deliver: (value: unknown) => void = () => {};
+  const operatorCommand = vi.fn(() => new Promise(resolve => { deliver = resolve; }));
+  const context = createContext({ el, document: { createElement: node }, operatorCommand, operatorLoginGeneration: 1 });
+  runInContext(modelInfoScript, context);
+  runInContext("modelRouteAccess(false); modelRouteAccess(true)", context);
+  const preview = el("model-routes-preview"), reload = el("model-routes-reload");
+  expect(reload.disabled).toBe(true);
+  const first = preview.listeners.click();
+  const change = { revision: "fixture", added: ["operator-chat"], changed: [], removed: [] };
+  deliver(change);
+  await first;
+  expect(el("model-route-changes").children[0].textContent).toBe("Added: operator-chat");
+  expect(reload.disabled).toBe(false);
+  const applying = reload.listeners.click();
+  expect(operatorCommand).toHaveBeenLastCalledWith({ action: "model-routes-reload", revision: "fixture" });
+  runInContext("operatorLoginGeneration++; modelRouteAccess(false)", context);
+  deliver(change);
+  await applying;
+  expect(reload.disabled).toBe(true);
+  expect(el("model-route-changes").children).toHaveLength(0);
+});
+
+it("shows replay and the retained transcript, then clears both on operator lock", async () => {
+  const elements = new Map<string, any>();
+  const node = () => ({ hidden: false, disabled: false, value: "", textContent: "", children: [] as unknown[], listeners: {} as Record<string, Function>,
+    setAttribute() {}, focus() {},
+    addEventListener(event: string, callback: Function) { this.listeners[event] = callback; },
+    replaceChildren(...children: unknown[]) { this.children = children; }, append(child: unknown) { this.children.push(child); },
+  });
+  const el = (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
+  const startedAt = "2026-11-26T23:00:00Z";
+  const report = { recordingStartedAt: startedAt, replay: { turns: [{ model: "gpt-6.2-sol", outcome: "no-parser-input" }] } };
+  let deliver: (value: unknown) => void = () => {};
+  const operatorCommand = vi.fn(() => new Promise<unknown>(resolve => { deliver = resolve; }));
+  const context = createContext({ el, document: { createElement: node }, operatorCommand, operatorToken: "fixture",
+    operatorExpiry: Date.now() + 60_000, operatorLoginGeneration: 1, exportRedact: String });
+  runInContext(conversationRecordingScript, context);
+  runInContext(`renderConversationRecording({state:"complete",model:"gpt-6.2-sol",turns:1,hasRecording:true,recordingStartedAt:"${startedAt}"})`, context);
+  const button = el("conversation-recording-replay");
+  expect(button.disabled).toBe(false);
+  const first = button.listeners.click();
+  expect(operatorCommand).toHaveBeenCalledWith({ action: "conversation-recording-replay" });
+  deliver(report);
+  await first;
+  expect(el("conversation-recording-replay-result").hidden).toBe(false);
+  expect(el("conversation-recording-replay-rows").children).toHaveLength(1);
+
+  const transcript = el("conversation-recording-view");
+  expect(transcript.disabled).toBe(false);
+  const viewing = transcript.listeners.click();
+  expect(operatorCommand).toHaveBeenLastCalledWith({ action: "conversation-recording-export" });
+  deliver({ recording: { startedAt, turns: [
+    { requestId: "fixture-1", model: "gpt-6.2-sol", route: "gpt-6.2-sol", status: 200, outcome: "complete",
+      input: { messages: [{ role: "user", content: "Synthetic prompt" }] }, responseFormat: "json",
+      responseBody: JSON.stringify({ choices: [{ message: { content: "Synthetic reply" } }] }) },
+    { requestId: "fixture-2", model: "gpt-6.2-sol", route: "gpt-6.2-sol", status: 200, outcome: "complete",
+      input: { messages: [{ role: "user", content: "Follow-up" }] }, responseFormat: "sse", responseTruncated: true,
+      responseBody: 'data: {"choices":[{"delta":{"content":"Literal <b>"}}]}\n\ndata: {"choices":[{"delta":{"content":"sample</b>"}}]}\n\ndata: [DONE]\n\n' },
+  ] } });
+  await viewing;
+  const turns = el("conversation-recording-transcript-turns");
+  expect(el("conversation-recording-transcript-result").hidden).toBe(false);
+  expect(turns.children).toHaveLength(2);
+  expect(JSON.stringify(turns.children)).toContain("Synthetic prompt");
+  expect(JSON.stringify(turns.children)).toContain("Literal <b>sample</b>");
+  expect(JSON.stringify(turns.children)).toContain("Captured response was truncated");
+
+  const second = button.listeners.click();
+  runInContext("operatorToken=null; operatorLoginGeneration++; resetConversationRecording()", context);
+  deliver(report);
+  await second;
+  expect(el("conversation-recording-replay-result").hidden).toBe(true);
+  expect(el("conversation-recording-replay-rows").children).toHaveLength(0);
+  expect(el("conversation-recording-transcript-result").hidden).toBe(true);
+  expect(turns.children).toHaveLength(0);
+});
 
 it("renders chart data, request timelines and check comparisons safely and clears them when forgetting access", async () => {
   const elements = new Map<string, any>();
@@ -47,6 +134,17 @@ it("renders chart data, request timelines and check comparisons safely and clear
   const evidence = element("check-history-records").children[0].children[0].children[1].textContent;
   expect(evidence).toContain("Previous stored sample: failed");
   expect(evidence).toContain("Evidence: <img src=x>");
+  runInContext(`renderConversationReplay({turns:[
+    {model:"gpt-6.2-sol",outcome:"no-parser-input"},
+    {model:"gpt-6.2-sol",outcome:"inspected",attempts:[{outcome:"tools",toolCalls:1,declaredTools:["proxy_probe"],issues:[{path:"/token",reason:"must be string"}]}]}
+  ]}, "2026-11-26T23:00:00Z")`, context);
+  expect(element("conversation-recording-replay-summary").textContent).toContain("2 recorded turns");
+  const replayRows = element("conversation-recording-replay-rows");
+  expect(replayRows.children[0].children[3].textContent).toBe("No parser input");
+  expect(replayRows.children[1].children[4].textContent).toContain("/token: must be string");
+  runInContext("resetConversationRecording()", context);
+  expect(replayRows.children).toHaveLength(0);
+  expect(element("conversation-recording-replay-result").hidden).toBe(true);
   expect(element("check-next").disabled).toBe(false);
   runInContext("sourceRecords=[{id:'example',address:'192.0.2.20',durationMs:50,firstByteMs:20,timeline:[{atMs:0,phase:'received'},{atMs:50,phase:'completed'}]}];renderSourceHistory()", context);
   expect(element("source-history").children[0].children[0].children[1].textContent).toContain("+50 ms · completed");
@@ -65,6 +163,8 @@ it("organizes unique controls into accessible tabs and preserves filters when sw
   expect(new Set(ids).size).toBe(ids.length);
   for (const tab of ["models", "requests", "errors"]) expect(ids).not.toContain(tab);
   expect(page).toContain('role="tablist"');
+  expect(page).toContain('id="conversation-recording-replay"');
+  expect(page).toContain('id="conversation-recording-view"');
   const elements = new Map<string, any>();
   const element = (id: string) => {
     if (!elements.has(id)) elements.set(id, { value: "", hidden: false, attributes: {} as Record<string, string>, listeners: {} as Record<string, Function>, setAttribute(key: string, value: string) { this.attributes[key] = value; }, addEventListener(key: string, callback: Function) { this.listeners[key] = callback; }, focus: vi.fn() });

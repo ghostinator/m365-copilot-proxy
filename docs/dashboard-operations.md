@@ -25,10 +25,11 @@ client and dismiss it. A new token appears once; existing tokens and stored hash
 cannot be retrieved. Select an active key to rename it or acknowledge and revoke
 it. Changes affect new requests. Historical labels remain unchanged.
 
-Creating keys preserves the access mode. Keys remain optional by default.
-Revocation in optional mode removes attribution but does not prevent keyless
-access. Required/optional mode changes remain explicit local CLI commands; the
-dashboard does not turn on required mode. See [application keys](api-keys.md).
+Creating keys preserves the access mode. Revocation in optional mode removes
+attribution and the caller can still use keyless access. Once every client uses
+a valid key, select **Require an API key** or run `m365-proxy keys mode required`
+on the host. Changes apply to new requests without a restart.
+See [application keys](api-keys.md).
 
 ## Troubleshooting and exports
 
@@ -58,9 +59,12 @@ not a pre-login system service. Changes are explicit operator actions.
 
 Restart pauses admission of new chats/model tests with retryable 503 responses,
 then waits for admitted chats/tests. If work remains after two minutes, restart
-cancels and admission resumes. Otherwise a detached helper waits for the old PID
-and nonce record to disappear before starting the same launcher/data directory
-under the watchdog. History flushes during normal shutdown. The dashboard reconnects.
+cancels and admission resumes. A supervised proxy asks its existing supervisor
+to restart the proxy process after it exits. This keeps the Windows service or
+sign-in task attached to the same supervisor. A foreground standalone proxy uses
+a detached helper that waits for the old process and instance record to exit
+before starting a replacement with the same data directory. History flushes
+during normal shutdown. The dashboard reconnects.
 If replacement startup fails, inspect `service-logs` and `restart-error.log` locally.
 
 Linux supports restart through the standalone launcher; Windows sign-in task
@@ -72,8 +76,9 @@ A stopped server cannot serve its dashboard: use `m365-proxy service start` or
 ## Validation
 
 `node scripts/test-operator-runtime.mjs` tests grants, key mutations and a real
-detached restart using isolated offline MSAL/WebSocket fixtures. Outbound HTTP is
-disabled in the proxy and its replacement. `scripts/test-windows-service.ps1`
+detached restart using isolated offline MSAL/WebSocket fixtures. Add
+`--supervised` to verify that a restarted proxy keeps the same supervisor.
+Outbound HTTP is disabled in the proxy and its replacement. `scripts/test-windows-service.ps1`
 exercises a uniquely named temporary task and fake HTTP server. Unit tests cover
 expiry, origin enforcement, drain timeout, late-response token clearing, filtered
 full-history grouping and export allowlisting/redaction. No live Microsoft quota
@@ -85,9 +90,9 @@ is used. Actual sign-out/reboot and long-running soak checks remain host validat
 Models now opens with saved chat outcomes grouped by requested/served route: sample
 counts, success/error/cancellation rates, mean and p95 latency, previous equal-length
 period comparisons and up to 48 chart intervals. Time/model/system/application
-filters apply; error-only and request UUID controls do not bias the rates. No probes
-or notifications run automatically. Keys stay optional and retention unlimited.
-Empty periods stay unknown, and small sample labels do not claim significance.
+filters apply. Error-only and request UUID controls do not change the rates.
+Browsing this view sends no probes or notifications. Empty periods stay unknown,
+and small sample labels do not claim significance.
 
 ## Opt-in background alerts (0.13.0)
 
@@ -97,7 +102,7 @@ Defaults: five-minute window, ten completed chats, five errors, 50% error rate,
 threshold; auth-required/storage failures use the same sustain timer. Check Errors
 → Alert center for current incidents and paged events. Acknowledgement marks an
 incident as seen without suppressing a later recurrence. Settings changes close
-existing incidents and restart pending timers. All application keys remain optional.
+existing incidents and restart pending timers.
 
 Evaluation runs locally every 30 seconds while the proxy runs, independently of
 browser polling and filters. No automatic model probes, auth refresh, remediation

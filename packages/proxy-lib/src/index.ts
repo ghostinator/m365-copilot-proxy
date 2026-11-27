@@ -1,12 +1,15 @@
 export { clientProfiles, ClientProfiles } from "./client-profiles.js";
 export { storageHistoryResponse } from "./storage-history-response.js";
 import { storageHistoryResponse } from "./storage-history-response.js";
+import { modelInfoResponse } from "./model-info-response.js";
+export { modelInfoResponse } from "./model-info-response.js";
 export { HistoryBackups, historyBackups } from "./history-backups.js";
 export { historyDownloads } from "./history-export.js";
 import { historyDownloads } from "./history-export.js";
 export { metricsResponse } from "./metrics.js";
 import { metricsResponse } from "./metrics.js";
 export { operatorAction } from "./operator-actions.js";
+export { replayRecording } from "./replay-recording.js";
 export { operatorAccess } from "./operator-access.js";
 export { registerServiceController, serviceState, drainingResponse } from "./service-control.js";
 import { operatorAction } from "./operator-actions.js";
@@ -139,6 +142,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
     }
 
     if (method === "GET") {
+      if (pathname === "/v1/proxy/model-info") return withCors(modelInfoResponse(req, activity), req);
       if (pathname === "/v1/proxy/storage-history") return withCors(storageHistoryResponse(req, activity), req);
       if (pathname === "/v1/proxy/metrics") return withCors(metricsResponse(activity), req);
       const dashboard = dashboardResponse(pathname);
