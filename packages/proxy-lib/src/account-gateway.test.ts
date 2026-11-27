@@ -100,8 +100,8 @@ describe("account gateway", () => {
     if (stream) run.mockResolvedValueOnce(streamReply({ chunk: true, cancel: false }));
     const reply = stream ? await client.responses.stream(initial).finalResponse() : await client.responses.create(initial);
     expect(reply.output_text).toBe(assistant.content);
-    const replyMessage = reply.output.find(item => item.type === "message");
-    if (!replyMessage) throw new Error("Missing Responses output message");
+    const [replyMessage] = reply.output;
+    if (replyMessage?.type !== "message") throw new Error("Missing Responses output message");
 
     policy.keys[0].accounts = ["b", "a"];
     routing.save(routing.read().revision, policy);
