@@ -7,7 +7,7 @@ import { requestSelection, withRequestDetails, requestColumns, decodeRequest } f
 import { diagnosticText } from "./error-diagnostics.js";
 
 export type ExportFormat = "json" | "csv";
-const csvFields = ["id", "address", "receivedAt", "method", "endpoint", "source", "status", "applicationStatus", "outcome", "model", "servedModel", "apiKeyId", "apiKeyLabel", "clientSoftware", "streamed", "durationMs", "responseBytes", "firstByteMs", "queueMs", "upstreamAttempts", "upstreamFailures", "diagnosticType", "diagnosticCode", "diagnosticMessage", "diagnosticStack", "timeline"];
+const csvFields = ["id", "address", "receivedAt", "method", "endpoint", "source", "status", "applicationStatus", "outcome", "model", "servedModel", "accountId", "apiKeyId", "apiKeyLabel", "clientSoftware", "streamed", "durationMs", "responseBytes", "firstByteMs", "queueMs", "upstreamAttempts", "upstreamFailures", "diagnosticType", "diagnosticCode", "diagnosticMessage", "diagnosticStack", "timeline"];
 export function csvCell(value: unknown) {
   let text = String(value ?? "");
   // Quoting alone does not stop spreadsheet formula interpretation.

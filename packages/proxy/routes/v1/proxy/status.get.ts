@@ -1,4 +1,4 @@
-import { operatorStatus, httpActivity, parseActivityQuery } from "@m365-copilot/proxy-lib";
+import { accountGateway, operatorStatus, httpActivity, parseActivityQuery } from "@m365-copilot/proxy-lib";
 import { pool } from "../../../server-pool";
 
 // The status snapshot runs ~12 synchronous SQLite queries on the event loop that also streams chats.
@@ -11,6 +11,9 @@ export default defineEventHandler((event) => {
   const url = getRequestURL(event);
   try { query = parseActivityQuery(url.searchParams); }
   catch { throw createError({ statusCode: 400, statusMessage: "Invalid activity range or pagination" }); }
+  const gateway = accountGateway();
+  // Scoped gateway reads bypass the legacy shared cache.
+  if (gateway) return operatorStatus(pool, httpActivity, query, gateway, event.context.dashboardScope);
   const live = httpActivity.snapshot(), now = Date.now(), key = `${url.search}|${live.total}:${live.completed}:${live.failed}`; // any new/finished request invalidates, so reads after writes stay fresh
   const hit = cache.get(key);
   if (hit && now - hit.at < 5_000) return hit.value;

@@ -1,0 +1,118 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { getAvailableModels } from "@m365-copilot/core";
+import { z } from "zod/v4";
+import type { AccountGateway } from "./account-gateway.js";
+import { accountIdSchema, type ActivityQuery } from "./activity-schema.js";
+import type { HttpActivity } from "./http-activity.js";
+import { operatorAccess } from "./operator-access.js";
+import { gatewayObservationKey } from "./usage-observations.js";
+
+export type DashboardScope =
+  | { role: "operator" }
+  | { role: "application"; keyId: string }
+  | { role: "aggregate" };
+
+const KEY_READS = new Set(["/v1/proxy/status", "/v1/proxy/model-info"]);
+const OPERATOR_READS = new Set([...KEY_READS, "/v1/proxy/metrics", "/v1/proxy/checks", "/v1/proxy/storage-history"]);
+
+export function gatewayDashboardScope(req: Request, gateway: AccountGateway, allowlisted = false): DashboardScope | Response {
+  const url = new URL(req.url);
+  const origin = req.headers.get("origin");
+  const read = req.method === "GET" && OPERATOR_READS.has(url.pathname);
+  const check = req.method === "POST" && url.pathname === "/v1/proxy/model-check";
+  if ((read || check) && req.headers.has("x-m365-operator")) {
+    // Same-origin GETs omit Origin, and HTTP may omit Fetch Metadata.
+    // A cross-origin browser must preflight the custom grant header, which CORS excludes.
+    const site = req.headers.get("sec-fetch-site");
+    const localGet = read && origin === null && (site === null || site === "same-origin");
+    const signed = localGet
+      ? new Request(req.url, { headers: new Headers(req.headers) })
+      : req;
+    if (localGet) signed.headers.set("origin", url.origin);
+    if (operatorAccess.allows(signed)) return { role: "operator" };
+    return Response.json({ error: { type: "permission_error", message: "Operator access is locked." } }, { status: 403, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const access = gateway.authorize(req.headers);
+  if (access instanceof Response) {
+    const anonymous = !req.headers.has("authorization") && !req.headers.has("x-api-key") && !req.headers.has("x-m365-operator");
+    if (access.status === 401 && allowlisted && anonymous && req.method === "GET" && KEY_READS.has(url.pathname)) {
+      return { role: "aggregate" };
+    }
+    return access;
+  }
+  if (req.method === "GET" && KEY_READS.has(url.pathname)) return { role: "application", keyId: access.id };
+  return Response.json({ error: { type: "permission_error", message: "This endpoint requires same-origin operator access." } }, { status: 403, headers: { "Cache-Control": "no-store" } });
+}
+
+export function gatewayModelCheckUnavailable(): Response {
+  return Response.json({ error: { type: "model_check_unavailable", message: "Active model checks are unavailable in account gateway mode. Use the operator account usage and readiness views." } }, { status: 409, headers: { "Cache-Control": "no-store" } });
+}
+
+export function accountDashboardSources(activity: HttpActivity, query: Partial<ActivityQuery>, scope: DashboardScope) {
+  if (scope.role === "operator") return activity.sources.snapshot(query);
+  const sources = activity.sources.scopedSnapshot(query, scope.role === "application" ? { keyId: scope.keyId } : { aggregate: true });
+  return {
+    ...sources, keyActivity: [], errors: [], errorGroups: [], errorHistory: { total: 0, limit: query.errorLimit ?? 20, offset: 0 },
+    systems: [], labels: {}, modelActivity: [], modelChecks: [], legacyUndated: 0,
+    storage: { engine: "SQLite", storedRecords: scope.role === "application" ? sources.history.total : 0, totalBytes: 0, averageBytesPerRecord: null },
+  };
+}
+
+const previewKey = randomBytes(32);
+const revision = z.union([z.literal("missing"), z.uuid()]);
+const candidate = z.strictObject({
+  version: z.literal(1),
+  accounts: z.array(z.strictObject({ id: accountIdSchema, label: z.string(), enabled: z.boolean() })),
+  defaultAccountOrder: z.unknown(),
+  keys: z.array(z.unknown()),
+  models: z.array(z.unknown()),
+});
+export const accountRoutingCommands = [
+  z.strictObject({ action: z.literal("account-routing-status") }),
+  z.strictObject({ action: z.literal("account-routing-preview"), revision, policy: candidate }),
+  z.strictObject({ action: z.literal("account-routing-apply"), revision, previewDigest: z.string().regex(/^[0-9a-f]{64}$/), policy: candidate }),
+] as const;
+type RoutingCommand = z.infer<(typeof accountRoutingCommands)[number]>;
+type PublicPolicy = z.infer<typeof candidate>;
+function publicPolicy(policy: ReturnType<AccountGateway["routingSnapshot"]>["policy"]): PublicPolicy {
+  return { version: policy.version, accounts: policy.accounts.map(({ id, label, enabled }) => ({ id, label, enabled })),
+    defaultAccountOrder: policy.defaultAccountOrder, keys: policy.keys, models: policy.models };
+}
+
+export function dashboardRoutingCommand(gateway: AccountGateway | undefined, command: RoutingCommand) {
+  if (!gateway) return { enabled: false };
+  const snapshot = gateway.routingSnapshot();
+  const enrolled = new Set(gateway.enrolledAccountIds());
+  const existing = new Map(snapshot.policy.accounts.map(account => [account.id, account]));
+  if (command.action === "account-routing-status") {
+    const keys = gateway.applicationKeys();
+    return { enabled: true, revision: snapshot.revision, policy: publicPolicy(snapshot.policy),
+      keys: [...(keys?.keys.filter(key => !key.revokedAt).map(({ id, label }) => ({ id, label })) ?? []),
+        ...(keys?.legacyConfigured ? [{ id: "legacy", label: "Legacy environment key" }] : [])],
+      models: getAvailableModels(),
+      accounts: [...new Set([...existing.keys(), ...enrolled])].map(id => {
+        const configured = existing.get(id);
+        const enabled = configured?.enabled ?? false;
+        const availability = gateway.accountStatus(id);
+        return { id, label: configured?.label ?? id, enabled, state: !enrolled.has(id) ? "sign-in-required" : enabled ? availability.state : "disabled" };
+      }),
+    };
+  }
+
+  const changed = command.policy.accounts.map(account => {
+    const previous = existing.get(account.id);
+    if (!enrolled.has(account.id) && (!previous || account.enabled && !previous.enabled)) throw new Error("Enable only accounts enrolled on the host.");
+    return { ...account, identityRef: previous?.identityRef ?? account.id };
+  });
+  const policy = gateway.previewRouting(command.revision, { ...command.policy, accounts: changed });
+  const digest = createHmac("sha256", previewKey).update(JSON.stringify([command.revision, policy])).digest("hex");
+  if (command.action === "account-routing-preview") return { revision: command.revision, previewDigest: digest, policy: publicPolicy(policy) };
+  if (!timingSafeEqual(Buffer.from(command.previewDigest, "hex"), Buffer.from(digest, "hex"))) throw new Error("The account policy differs from the preview. Preview it again.");
+  const applied = gateway.applyRouting(command.revision, policy);
+  return { revision: applied.revision, policy: publicPolicy(applied.policy) };
+}
+
+export function accountAllowance(gateway: AccountGateway, accountId: string) {
+  return gateway.observations.snapshot(gatewayObservationKey(accountId));
+}

@@ -1,9 +1,10 @@
 import { authenticationStatus } from "@m365-copilot/core";
+import type { AccountGateway } from "./account-gateway.js";
 import type { HttpActivity } from "./http-activity.js";
 
 export const metricsEnabled = () => process.env.M365_METRICS === "1";
 /** Fixed metric names and bounded constant labels. Never serializes request/client records. */
-export function metricsResponse(activity: HttpActivity): Response {
+export function metricsResponse(activity: HttpActivity, gateway?: AccountGateway): Response {
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   if (!metricsEnabled()) return new Response("Metrics are disabled.\n", { status: 404, headers });
   const lines: string[] = [];
@@ -14,7 +15,7 @@ export function metricsResponse(activity: HttpActivity): Response {
   }
   const a = activity.metricsSnapshot(), c = a.chats;
   metric("uptime_seconds", "gauge", "Process uptime in seconds.", [["", process.uptime()]]);
-  metric("auth_ready", "gauge", "Whether existing authentication is ready; never refreshes it.", [["", Number(authenticationStatus().status === "ready")]]);
+  metric("auth_ready", "gauge", "Whether existing authentication is ready; never refreshes it.", [["", Number(gateway ? gateway.aggregateReady() : authenticationStatus().status === "ready")]]);
   metric("http_requests_total", "counter", "Tracked requests received in this process, including explicit self-checks; excludes dashboard and metrics.", Object.entries(a.categories).map(([kind, n]) => [`{kind="${kind}"}`, n]));
   metric("http_completed_total", "counter", "Tracked responses completed in this process, including failures and cancellations.", [["", a.completed]]);
   metric("http_unsuccessful_total", "counter", "Tracked responses ending in error or cancellation, including application errors inside HTTP 200.", [["", a.failed]]);

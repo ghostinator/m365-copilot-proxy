@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { boundedBytes, getAvailableModels } from "@m365-copilot/core";
+import { dirname } from "node:path";
+import { boundedBytes, getAvailableModels, meteredBudgetOf } from "@m365-copilot/core";
 import { AffinityConflict, makeAffinityInput, type AffinityStore } from "./account-affinity.js";
 import { chooseAccount, legacyAccountFor, permittedAccounts, type AccountRoutingStore, type RoutingPolicy } from "./account-routing-policy.js";
-import type { AccountWorkerClient } from "./account-worker.js";
+import { gatewayObservationKey, UsageObservations } from "./usage-observations.js";
+import type { AccountWorkerClient, WorkerCompletion } from "./account-worker.js";
 import type { ApiKeyStore, ApplicationKey } from "./api-keys.js";
 import type { ClientAdapterRequest } from "./client-adapter-types.js";
 import type { RequestTrace } from "./http-activity.js";
@@ -10,10 +12,10 @@ import { SessionPool } from "./session-pool.js";
 import { drainingResponse } from "./service-control.js";
 
 type GatewayOptions = {
-  keys: Pick<ApiKeyStore, "authorize">;
-  routing: Pick<AccountRoutingStore, "read">;
+  keys: Pick<ApiKeyStore, "authorize"> & Partial<Pick<ApiKeyStore, "status">>;
+  routing: Pick<AccountRoutingStore, "read"> & Partial<Pick<AccountRoutingStore, "path" | "preview" | "save">>;
   affinity: Pick<AffinityStore, "lookup" | "reserve" | "acknowledge" | "close">;
-  workers: Pick<AccountWorkerClient, "start" | "status" | "run" | "close">;
+  workers: Pick<AccountWorkerClient, "start" | "status" | "run" | "close"> & Partial<Pick<AccountWorkerClient, "enrolledIds">>;
 };
 
 const statusTypes: Record<number, string> = {
@@ -36,7 +38,38 @@ export class AccountGateway {
   private readonly admission = new SessionPool();
   private closing?: Promise<void>;
 
-  constructor(private readonly options: GatewayOptions) {}
+  readonly observations: UsageObservations;
+  constructor(private readonly options: GatewayOptions) {
+    this.observations = new UsageObservations(options.routing.path ? dirname(options.routing.path) : undefined);
+  }
+
+  routingSnapshot() { return this.options.routing.read(); }
+  applicationKeys() { return this.options.keys.status?.(); }
+  accountStatus(id: string) {
+    const worker = this.options.workers.status(id);
+    if (!this.options.routing.path) return worker;
+    const { exhaustion = {} } = this.observations.snapshot(gatewayObservationKey(id));
+    const resets: Record<string, number | null> = {};
+    const now = Date.now();
+    for (const model of getAvailableModels()) {
+      const budget = meteredBudgetOf(model);
+      const persisted = budget ? exhaustion[budget] : undefined;
+      const runtime = worker.exhaustedUntilByModel?.[model];
+      if (runtime === null) resets[model] = persisted ?? null;
+      else if (runtime !== undefined && runtime > now) resets[model] = Math.max(runtime, persisted ?? runtime);
+      else if (persisted !== undefined) resets[model] = persisted;
+    }
+    return { ...worker, exhaustedUntilByModel: resets };
+  }
+  enrolledAccountIds() { return this.options.workers.enrolledIds?.() ?? []; }
+  previewRouting(revision: string, policy: unknown) {
+    if (!this.options.routing.preview) throw new Error("Routing changes are unavailable.");
+    return this.options.routing.preview(revision, policy);
+  }
+  applyRouting(revision: string, policy: RoutingPolicy) {
+    if (!this.options.routing.save) throw new Error("Routing changes are unavailable.");
+    return this.options.routing.save(revision, policy);
+  }
 
   authorize(headers: Headers): ApplicationKey | Response {
     try { return this.options.keys.authorize(headers).application ?? unauthenticated(); }
@@ -56,6 +89,10 @@ export class AccountGateway {
     }
   }
 
+  aggregateReady(): boolean {
+    return !this.closing && this.options.routing.read().policy.accounts.some(account => account.enabled && this.options.workers.status(account.id).state === "ready");
+  }
+
   readiness(): Response {
     let status = "starting";
     try {
@@ -71,7 +108,7 @@ export class AccountGateway {
   }
 
   private choose(policy: RoutingPolicy, keyId: string, model: string, pinnedAccountId?: string) {
-    const states = new Map(permittedAccounts(policy, keyId, model).map(id => [id, this.options.workers.status(id)]));
+    const states = new Map(permittedAccounts(policy, keyId, model).map(id => [id, this.accountStatus(id)]));
     return chooseAccount(policy, { keyId, model, pinnedAccountId }, states);
   }
 
@@ -98,6 +135,7 @@ export class AccountGateway {
 
     let completionOwnsRelease = false;
     let workerBody: ReadableStream<Uint8Array> | undefined;
+    const terminal = Promise.withResolvers<void>();
     try {
       const currentAuthorization = this.authorize(request.headers);
       if (currentAuthorization instanceof Response) return adaptError(currentAuthorization);
@@ -136,22 +174,32 @@ export class AccountGateway {
       const assigned = this.choose(latest, keyId, model, assignment.accountId);
       if (!("accountId" in assigned)) return adaptError(gatewayError(assigned.status, assigned.reason, assigned.retryAfterSeconds ?? (assigned.status === 503 ? 5 : undefined)));
       if (signal.aborted) return adaptError(interrupted());
+      trace?.accountDispatch?.(assignment.accountId, terminal.promise);
+      let observed = false, allowanceExhausted = false;
+      let workerCompletion: WorkerCompletion | undefined;
+      const observe = (info: WorkerCompletion) => {
+        if (observed) return;
+        observed = true;
+        workerCompletion = info;
+        trace?.result(info.status);
+        if (info.model !== model) return;
+        allowanceExhausted = info.status === 429 && info.quota?.exhaustedUntil !== undefined;
+        trace?.accountAttempts?.(model, info.upstreamAttempts, info.upstreamFailures);
+        const reset = info.status === 429 ? info.quota?.exhaustedUntil : undefined;
+        if (this.options.routing.path && (info.quota?.metering || typeof reset === "number")) {
+          this.observations.record(gatewayObservationKey(assignment.accountId), model, model, info.quota?.metering, Date.now(), reset ?? undefined);
+        }
+      };
       const reply = await this.options.workers.run(assignment.accountId, {
         requestId: trace?.id ?? randomUUID(), keyId, assignmentId: assignment.id, body,
-      }, signal);
+      }, signal, observe);
       workerBody = reply.body;
-      let allowanceExhausted = false;
       const finished = reply.completion.then(info => {
-        if (info.model === model) {
-          allowanceExhausted = info.status === 429 && info.quota?.exhaustedUntil !== undefined;
-          for (let i = 0; i < info.upstreamAttempts; i++) trace?.upstream(model);
-          for (let i = 0; i < info.upstreamFailures; i++) trace?.upstreamFailed();
-          if (info.status < 300 && info.assistantFingerprint && !signal.aborted) {
-            this.options.affinity.acknowledge(assignment.id, assignment.requestFingerprint, info.assistantFingerprint);
-          }
+        observe(info);
+        if (workerCompletion?.model === model && workerCompletion.status < 300 && workerCompletion.assistantFingerprint && !signal.aborted) {
+          this.options.affinity.acknowledge(assignment.id, assignment.requestFingerprint, workerCompletion.assistantFingerprint);
         }
-        trace?.result(info.status);
-      }).catch(() => { trace?.result(signal.aborted ? 499 : 503); }).finally(release);
+      }).catch(() => { trace?.result(signal.aborted ? 499 : 503); }).finally(() => { terminal.resolve(); release(); });
       completionOwnsRelease = true;
 
       if (reply.status >= 400) {
@@ -170,7 +218,7 @@ export class AccountGateway {
       if (workerBody) workerAbort.abort();
       return adaptError(error instanceof AffinityConflict ? conflict(error.kind) : interrupted());
     } finally {
-      if (!completionOwnsRelease) release();
+      if (!completionOwnsRelease) { terminal.resolve(); release(); }
     }
   }
 

@@ -11,6 +11,7 @@ import type { ConversationRecorder } from "./conversation-recorder.js";
 type Kind = "models" | "chat" | "health" | "other";
 type Phase = "received" | "queued" | "preparing" | "upstream" | "streaming" | "completed" | "failed" | "cancelled";
 export interface ActivityEvent {
+  accountId?: string | null;
   apiKeyId?: string | null;
   apiKeyLabel?: string | null;
   timeline?: { atMs: number; phase: string; model?: string | null }[];
@@ -41,6 +42,8 @@ export interface RequestTrace {
   upstreamFailed(): void;
   result(status: number): void;
   output(bytes: number): void;
+  accountAttempts?(model: string, attempts: number, failures: number): void;
+  accountDispatch?(accountId: string, terminal: Promise<void>): void;
 }
 const ignored = new Set(["/dashboard", "/dashboard-script", "/v1/proxy/status", "/v1/proxy/checks", "/v1/proxy/model-info", "/v1/proxy/metrics", "/v1/proxy/storage-history", "/favicon.ico"]);
 const endpoints: Record<string, Kind> = { "/v1/models": "models", "/v1/chat/completions": "chat", "/health": "health", "/health/live": "health", "/health/ready": "health", "/v1/proxy/model-check": "other", "/v1/responses": "chat", "/v1/messages": "chat", "/messages": "other" };
@@ -87,11 +90,12 @@ export class HttpActivity {
       else if (status >= 400) this.chat.failed++;
       else this.chat.completed++;
     };
-    const finish = (status: number) => {
+    let terminal: Promise<void> | undefined, httpEnd: number | undefined;
+    const finalize = (status: number) => {
       if (finished) return;
       finished = true;
       event.status = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
-      event.durationMs = Math.max(0, Date.now() - started);
+      event.durationMs = Math.max(0, (httpEnd ?? Date.now()) - started);
       this.durationSum += event.durationMs / 1000;
       this.durationBounds.forEach((bound, i) => { if (event.durationMs! / 1000 <= bound) this.durationCounts[i]++; });
       const result = event.status >= 400 ? event.status : event.applicationStatus ?? event.status;
@@ -105,7 +109,28 @@ export class HttpActivity {
       this.activeRequests.delete(event.id);
       this.sources.record(event);
     };
+    const finish = (status: number) => {
+      if (httpEnd !== undefined) return;
+      httpEnd = Date.now();
+      if (terminal) void terminal.then(() => finalize(status), () => finalize(status));
+      else finalize(status);
+    };
     return Object.assign(finish, {
+      accountAttempts: (model: string, attempts: number, failures: number) => {
+        if (finished || !terminal || !Number.isSafeInteger(attempts) || !Number.isSafeInteger(failures) ||
+            attempts < 0 || failures < 0 || failures > attempts) return;
+        if (attempts) event.servedModel = knownModel(model);
+        event.upstreamAttempts += attempts;
+        event.upstreamFailures += failures;
+        this.chat.upstreamAttempts += attempts;
+        this.chat.upstreamFailures += failures;
+        this.chat.retries += Math.max(0, attempts - 1);
+      },
+      accountDispatch: (accountId: string, completion: Promise<void>) => {
+        if (httpEnd !== undefined || terminal) return;
+        event.accountId = accountId;
+        terminal = completion;
+      },
       id: event.id,
       applicationKey: (value: ApplicationKey | null) => { if (!finished) { event.apiKeyId = value?.id ?? null; event.apiKeyLabel = value?.label ?? null; } },
       diagnostic: (type: string, message: string, stack?: string, code?: string) => { if (finished) return; event.diagnostic = { type: diagnosticText(type, 200), message: diagnosticText(message), ...((stack ?? event.diagnostic?.stack) ? { stack: diagnosticText(stack ?? event.diagnostic?.stack, 16000) } : {}), ...(code ? { code: diagnosticText(code, 200) } : {}), phase: event.phase }; },

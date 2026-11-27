@@ -1,3 +1,3 @@
-import { httpActivity, modelInfoResponse } from "@m365-copilot/proxy-lib";
+import { accountGateway, httpActivity, modelInfoResponse } from "@m365-copilot/proxy-lib";
 
-export default defineEventHandler(event => modelInfoResponse(new Request(getRequestURL(event)), httpActivity));
+export default defineEventHandler(event => modelInfoResponse(new Request(getRequestURL(event)), httpActivity, accountGateway(), event.context.dashboardScope));

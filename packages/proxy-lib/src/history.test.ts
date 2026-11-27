@@ -127,3 +127,21 @@ it("verifies backups from a module-stdin caller without inheriting incompatible 
   const output = execFileSync(process.execPath, ["--input-type=module"], { input: script, encoding: "utf8", windowsHide: true, timeout: 15_000 });
   expect(JSON.parse(output)).toMatchObject({ verified: true, requests: 2, schema: 5 });
 }, 30_000); // spawns a child node against dist/ (built by `pnpm test:unit`); the 5 s default is too tight under parallel load
+
+it("verifies and restores a v5 backup created before account attribution existed", async () => {
+  const f = fixture(); f.record(1); f.sources.close();
+  const disk = new DatabaseSync(join(f.dir, "activity.sqlite"));
+  disk.exec("DROP TABLE request_accounts");
+  disk.close();
+  const manager = new HistoryBackups(f.dir);
+  const old = await manager.create();
+  expect(old).toMatchObject({ schema: 5, requests: 1 });
+  expect(await manager.verify(old.id)).toEqual(old);
+  const upgraded = new RequestSources(f.dir);
+  expect(upgraded.snapshot().recent[0].accountId).toBeNull();
+  upgraded.close();
+  expect((await manager.restore(old.id, true)).applied).toBe(true);
+  const restored = new RequestSources(f.dir);
+  expect(restored.snapshot().recent[0].accountId).toBeNull();
+  restored.close();
+});

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { AccountGateway } from "./account-gateway.js";
 import { authenticationStatus, getAvailableModels } from "@m365-copilot/core";
 import { httpActivity } from "./http-activity.js";
 
@@ -21,7 +22,7 @@ export function parseLinuxListeners(text: string, ownPid = process.pid): Listene
     return [{ host, port: Number(match[2]), pid, thisInstance: pid === ownPid }];
   });
 }
-export async function operatorChecks() {
+export async function operatorChecks(gateway?: AccountGateway) {
   const port = Number(process.env.NITRO_PORT || process.env.PORT || 4141);
   let listeners: Listener[] = [];
   let listenerInspection: "available" | "unavailable" = "unavailable";
@@ -38,5 +39,5 @@ export async function operatorChecks() {
       }
     } catch { /* Do not turn unavailable OS inspection into a failed proxy. */ }
   }
-  return { instance: httpActivity.instance, authentication: authenticationStatus(), registeredModels: getAvailableModels().length, listenerInspection, listeners, upstream: "not_probed", note: "These checks never send a Microsoft chat. Listener identity describes local processes only." };
+  return { instance: httpActivity.instance, authentication: gateway ? { status: "gateway" } : authenticationStatus(), registeredModels: getAvailableModels().length, listenerInspection, listeners, upstream: "not_probed", note: "These checks never send a Microsoft chat. Listener identity describes local processes only." };
 }

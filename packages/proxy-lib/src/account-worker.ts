@@ -157,6 +157,15 @@ export class AccountWorkerClient {
 
   constructor(private readonly options: { dataDir: string; workerPath: string; modelFingerprint?: () => string; modelCatalog?: () => unknown }) {}
 
+  enrolledIds(): string[] {
+    try {
+      return readdirSync(join(this.options.dataDir, "accounts")).filter(id => {
+        try { readAccountBinding(accountDataRoot(this.options.dataDir, id)); return true; }
+        catch { return false; }
+      });
+    } catch { return []; }
+  }
+
   status(accountId: string): WorkerAvailability {
     if (this.closing) return { state: "unavailable" };
     const worker = this.workers.get(accountId);
@@ -271,7 +280,7 @@ export class AccountWorkerClient {
     } catch { launch.child.kill(); }
   }
 
-  async run(accountId: string, request: WorkerRequest, signal?: AbortSignal): Promise<WorkerReply> {
+  async run(accountId: string, request: WorkerRequest, signal?: AbortSignal, onTerminal?: (info: WorkerCompletion) => void): Promise<WorkerReply> {
     signal?.throwIfAborted();
     if (this.closing) throw unavailable();
     const worker = this.workers.get(accountId);
@@ -325,7 +334,8 @@ export class AccountWorkerClient {
         if (frame.type === "done") {
           const result = frame.completion as WorkerCompletion;
           if (!result || !Number.isInteger(result.status) || typeof result.model !== "string"
-            || !Number.isSafeInteger(result.upstreamAttempts) || !Number.isSafeInteger(result.upstreamFailures)) {
+            || !Number.isSafeInteger(result.upstreamAttempts) || result.upstreamAttempts < 0 ||
+            !Number.isSafeInteger(result.upstreamFailures) || result.upstreamFailures < 0 || result.upstreamFailures > result.upstreamAttempts) {
             launch.child.kill();
             return;
           }
@@ -348,6 +358,7 @@ export class AccountWorkerClient {
           }
           if (!sentHeaders) reject(cancelled ? signal?.reason ?? new DOMException("Worker request cancelled", "AbortError") : unavailable());
           if (!cancelled && !streamFailed) controller.close();
+          onTerminal?.(result);
           finish(result);
           if (launch.stale && !launch.pending.size && !this.closing) launch.child.kill();
         } else if (frame.type === "error" && !cancelled) {

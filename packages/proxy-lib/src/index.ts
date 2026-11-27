@@ -1,5 +1,7 @@
 export { clientProfiles, ClientProfiles } from "./client-profiles.js";
 export { storageHistoryResponse } from "./storage-history-response.js";
+import { gatewayDashboardScope, gatewayModelCheckUnavailable, type DashboardScope } from "./dashboard-account-routing.js";
+export { gatewayDashboardScope, gatewayModelCheckUnavailable, type DashboardScope } from "./dashboard-account-routing.js";
 import { storageHistoryResponse } from "./storage-history-response.js";
 import { modelInfoResponse } from "./model-info-response.js";
 export { modelInfoResponse } from "./model-info-response.js";
@@ -41,8 +43,8 @@ export { dashboardResponse, operatorStatus } from "./dashboard.js";
 export { setupPiClient, piProvider } from "./client-setup.js";
 export { setupOpenClawClient } from "./client-setup.js";
 export { generateOpenClawConfig, type OpenClawConfig, type OpenClawModelConfig, type OpenClawProviderConfig } from "./openclaw-config.js";
-import { corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate } from "./http-policy.js";
-export { callerIdentity, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate, validateBind } from "./http-policy.js";
+import { dashboardReadAllowed, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate } from "./http-policy.js";
+export { callerIdentity, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate, dashboardReadAllowed, validateBind } from "./http-policy.js";
 
 export { SessionPool, handleChatCompletion } from "./handler.js";
 export { ChatCompletionRequest, ChatMessage, ToolCall, ToolDefinition } from "./schemas.js";
@@ -143,14 +145,21 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
     const gate = requestGate(req, proxyApiKeys, remoteAddress, gateway);
     if (gate) return withCors(await clientErrorForRequest(req, gate), req);
     if (pathname.startsWith("/v1/proxy/download/")) return historyDownloads.consume(req);
-    if (pathname === "/v1/proxy/operator") return operatorAction(req, activity, undefined, undefined, undefined, !!gateway);
+    if (pathname === "/v1/proxy/operator") return operatorAction(req, activity, undefined, undefined, remoteAddress, gateway);
     const draining = drainingResponse(req); if (draining) return withCors(await clientErrorForRequest(req, draining), req);
-    if (trace && pathname.startsWith("/v1/")) {
+    let scope: DashboardScope | undefined;
+    if (gateway && pathname.startsWith("/v1/proxy/")) {
+      const access = gatewayDashboardScope(req, gateway, dashboardReadAllowed(remoteAddress));
+      if (access instanceof Response) return withCors(access, req);
+      scope = access;
+    }
+    if (trace && !scope && pathname.startsWith("/v1/")) {
       const access = gateway ? gateway.authorize(req.headers) : proxyApiKeys.authorize(req.headers).application;
       if (access instanceof Response) return withCors(await clientErrorForRequest(req, access), req);
       trace.applicationKey(access);
     }
     if (method === "POST" && pathname === "/v1/proxy/model-check") {
+      if (gateway) return withCors(gatewayModelCheckUnavailable(), req);
       let value: unknown;
       try { value = await readJsonBody(req.body, req.headers.get("content-length"), req.signal); }
       catch { return json(400, { error: { type: "invalid_request", message: "Expected a model selection" } }); }
@@ -158,16 +167,16 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
     }
 
     if (method === "GET") {
-      if (pathname === "/v1/proxy/model-info") return withCors(modelInfoResponse(req, activity), req);
+      if (pathname === "/v1/proxy/model-info") return withCors(modelInfoResponse(req, activity, gateway, scope), req);
       if (pathname === "/v1/proxy/storage-history") return withCors(storageHistoryResponse(req, activity), req);
-      if (pathname === "/v1/proxy/metrics") return withCors(metricsResponse(activity), req);
+      if (pathname === "/v1/proxy/metrics") return withCors(metricsResponse(activity, gateway), req);
       const dashboard = dashboardResponse(pathname);
       if (dashboard) return dashboard;
       if (pathname === "/v1/proxy/status") {
-        try { return withCors(Response.json(operatorStatus(pool, activity, parseActivityQuery(new URL(req.url).searchParams)), { headers: { "Cache-Control": "no-store" } }), req); }
+        try { return withCors(Response.json(operatorStatus(pool, activity, parseActivityQuery(new URL(req.url).searchParams), gateway, scope), { headers: { "Cache-Control": "no-store" } }), req); }
         catch { return withCors(json(400, { error: { type: "invalid_activity_query", message: "Invalid activity range or pagination" } }), req); }
       }
-      if (pathname === "/v1/proxy/checks") return withCors(Response.json({ ...await operatorChecks(), instance: activity.instance }, { headers: { "Cache-Control": "no-store" } }), req);
+      if (pathname === "/v1/proxy/checks") return withCors(Response.json({ ...await operatorChecks(gateway), instance: activity.instance }, { headers: { "Cache-Control": "no-store" } }), req);
     }
 
     if (method === "GET" && ["/health", "/health/ready"].includes(pathname)) {
@@ -196,7 +205,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
     const finish = activity.begin(req.method.toUpperCase(), new URL(req.url).pathname, (!gateway && req.headers.get("x-m365-check") === "1" || new URL(req.url).pathname === "/v1/proxy/model-check"), connection?.remoteAddress, req.headers.get("user-agent") ?? undefined);
     try { const raw = await fetch(req, finish, connection?.remoteAddress); if (raw.status >= 400) finish?.errorBody(await raw.clone().text()); const response = trackHttpResponse(raw, finish); response.headers.set("X-M365-Proxy-Instance", activity.instance.id); response.headers.set("X-M365-Proxy-Version", activity.instance.version); return response; }
     catch (error) { finish?.(500); throw error; }
-  }, close: () => { pool.close(); activity.sources.close(); return gateway?.close(); } };
+  }, close: () => { pool.close(); if (gateway) return gateway.close().finally(() => activity.sources.close()); activity.sources.close(); } };
 }
 
 export { AccountWorkerClient, accountDataRoot, accountModelFingerprint, accountProcessEnv, readAccountBinding, runAccountWorker, withAccountEnrollment } from "./account-worker.js";

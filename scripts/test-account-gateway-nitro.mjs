@@ -29,11 +29,16 @@ try {
   writeFileSync(join(account, "identity.json"), JSON.stringify({ version: 1, accountKey: "1".repeat(64) }));
   const model = "fixture-imported";
   writeFileSync(join(data, "model-routes.json"), JSON.stringify({ version: 1, routes: [{ id: model, scenario: "included", tone: "Gpt_5_5_Reasoning" }] }));
+  const other = { id: "312fc782-4448-486c-9e77-3dc453bd4267", token: "fixture-other-key" };
+  writeFileSync(join(data, "proxy-api-keys.json"), JSON.stringify({
+    version: 1, required: true, keys: [{ id: other.id, label: "Other named app", hash: createHash("sha256").update(other.token).digest("hex"), createdAt: new Date().toISOString(), revokedAt: null }],
+  }));
   writeFileSync(join(data, "account-routing.json"), JSON.stringify({
     version: 1, revision: "1b9a7928-fdb0-4422-830c-9f39f30c1576", defaultAccountOrder: "deny",
     accounts: [{ id: "fixture", enabled: true, label: "Local", identityRef: "fixture" }],
     models: [{ modelId: model, accounts: ["fixture"] }],
-    keys: [{ keyId: "legacy", models: [model], accounts: ["fixture"], defaultModel: model }],
+    keys: [{ keyId: "legacy", models: [model], accounts: ["fixture"], defaultModel: model },
+      { keyId: other.id, models: [model], accounts: ["fixture"] }],
   }));
   writeFileSync(join(service, "bin", "account-worker.mjs"), `
     import { join } from "node:path";
@@ -92,12 +97,42 @@ try {
   });
   assert.equal(responses.status, 200);
   assert.equal((await responses.json()).object, "response");
-  assert.equal((await fetch(base + "/v1/proxy/status", { headers })).status, 403);
+  const otherHeaders = { Authorization: "Bearer " + other.token };
+  assert.equal((await (await fetch(base + "/v1/models", { headers: otherHeaders })).json()).data[0].id, model);
+  const scoped = await (await fetch(base + "/v1/proxy/status", { headers })).json();
+  assert.equal(scoped.scope, "application");
+  assert.equal(scoped.sources.recent.every(row => row.apiKeyId === "legacy" && !("accountId" in row)), true);
+  assert.equal((await fetch(base + "/v1/proxy/checks", { headers })).status, 403);
   const hostGrant = "m365_operator_" + "a".repeat(43);
   writeFileSync(join(data, "operator-access.json"), JSON.stringify({
     hash: createHash("sha256").update(hostGrant).digest("hex"), expiresAt: Date.now() + 60000,
   }));
   const operatorHeaders = { ...headers, Origin: base, "X-M365-Operator": hostGrant };
+  const signedStatus = await (await fetch(base + "/v1/proxy/status", { headers: operatorHeaders })).json();
+  assert.equal(signedStatus.scope, "operator");
+  assert.equal(signedStatus.sources.recent.filter(row => row.accountLabel === "Local").length, 3);
+  const scopedAgain = await (await fetch(base + "/v1/proxy/status", { headers })).json();
+  assert.equal(scopedAgain.scope, "application");
+  assert.equal(scopedAgain.sources.recent.some(row => "accountLabel" in row), false);
+  const otherScoped = await (await fetch(base + "/v1/proxy/status", { headers: otherHeaders })).json();
+  assert.equal(otherScoped.scope, "application");
+  assert.equal(otherScoped.sources.recent.length, 1);
+  assert.equal(otherScoped.sources.recent[0].apiKeyId, other.id);
+  assert.equal(scopedAgain.sources.recent.some(row => row.apiKeyId === other.id), false);
+  const getRouting = async (value, selected = operatorHeaders) => fetch(base + "/v1/proxy/operator", { headers: selected, method: "POST", body: JSON.stringify(value) });
+  const routing = await (await getRouting({ action: "account-routing-status" })).json();
+  assert.equal(routing.accounts[0].state, "ready");
+  assert.equal("identityRef" in routing.policy.accounts[0], false);
+  routing.policy.accounts[0].label = "Fixture account";
+  const edit = await (await getRouting({ action: "account-routing-preview", revision: routing.revision, policy: routing.policy })).json();
+  assert.equal((await getRouting({ action: "account-routing-apply", ...edit })).status, 200);
+  assert.equal((await getRouting({ action: "account-routing-apply", ...edit })).status, 409);
+  assert.equal((await (await fetch(base + "/v1/proxy/status", { headers: operatorHeaders })).json()).sources.recent.filter(row => row.accountLabel === "Fixture account").length, 3);
+  const usage = await (await fetch(base + "/v1/proxy/model-info?account=fixture", { headers: operatorHeaders })).json();
+  assert.equal(usage.usage.models[0].requests, 3);
+  assert.equal(usage.usage.models[0].attempts, 3);
+  const check = await fetch(base + "/v1/proxy/model-check", { headers: operatorHeaders, method: "POST", body: "{}" });
+  assert.equal(check.status, 409);
   const preview = await fetch(base + "/v1/proxy/operator", {
     headers: operatorHeaders, method: "POST", body: JSON.stringify({ action: "model-routes-preview" }),
   });

@@ -4,7 +4,7 @@ const rangeOptions = [
   ["Days", Array.from({ length: 99 }, (_, index) => index + 1), "d"],
 ] as const;
 
-export const modelInfoHtml = `<section><h2>Model usage</h2>
+export const modelInfoHtml = `<section><h2>Model usage</h2><label id="model-account-label" hidden>Serving account<select id="model-account"></select></label>
 <label>Usage window <select id="model-usage-range">${rangeOptions.map(([label, values, unit]) =>
   `<optgroup label="${label}">${values.map(value => `<option value="${value}${unit}"${value === 24 && unit === "h" ? " selected" : ""}>Last ${value} ${label.toLowerCase().replace(/s$/, value === 1 ? "" : "s")}</option>`).join("")}</optgroup>`).join("")}
 <option value="archive">Archive, older than 99 days</option><option value="all">All time</option></select></label>
@@ -113,6 +113,7 @@ function showModelInfo(model) {
     ['Proxy context limit', model.contextWindow.toLocaleString()], ['Proxy output limit', model.maxTokens.toLocaleString()],
     ['Tool agent on tool requests', model.toolAgent ? 'Enabled' : 'Disabled'], ['Quota budget', model.budget || 'None configured']];
   if (model.budget) {
+    if(model.exhausted)fields.push(['Allowance exhausted',model.exhaustedUntil===null?'Reset time unknown':new Date(model.exhaustedUntil).toLocaleString()]);
     fields.push(['Daily remaining', model.allowance?.daily ?? 'Unknown'], ['Weekly remaining', model.allowance?.weekly ?? 'Unknown']);
     if (model.allowance) fields.push(['Quota last observed', new Date(model.allowance.at).toLocaleString()]);
     for (const window of ['daily', 'weekly']) {
@@ -135,9 +136,10 @@ async function loadModelInfo(showDetails = false) {
   for (const button of ['refresh-model-usage','get-model-info']) el(button).disabled = true;
   status.textContent = 'Loading…';
   try {
-    const response = await fetch('/v1/proxy/model-info?' + new URLSearchParams({range}), {
-      headers: key ? {Authorization: 'Bearer '+key} : {}, cache: 'no-store', signal: AbortSignal.timeout(8000)
+    const response = await fetch('/v1/proxy/model-info?' + new URLSearchParams({range,...(operatorToken&&el('model-account').value?{account:el('model-account').value}:{})}), {
+      headers: dashboardReadHeaders(), cache: 'no-store', signal: AbortSignal.timeout(8000)
     });
+    if (response.status===403&&dashboardGateway&&operatorToken){lockOperator('Operator access expired. Sign in again.');return}
     if (!response.ok) throw Error('Model information unavailable (HTTP '+response.status+').');
     const result = await response.json();
     if (id !== modelInfoLoad) return;
@@ -155,6 +157,7 @@ async function loadModelInfo(showDetails = false) {
 }
 el('refresh-model-usage').addEventListener('click', () => loadModelInfo());
 el('get-model-info').addEventListener('click', () => loadModelInfo(true));
+el('model-account').addEventListener('change',()=>{el('model-info-details').replaceChildren();void loadModelInfo(true)});
 el('model-usage-range').addEventListener('change', () => loadModelInfo());
 el('model-info-selection').addEventListener('change', () => el('model-info-details').replaceChildren());
 el('tab-models').addEventListener('click', () => loadModelInfo());

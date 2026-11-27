@@ -1,3 +1,5 @@
+import type { AccountGateway } from "./account-gateway.js";
+import { accountDashboardSources, type DashboardScope } from "./dashboard-account-routing.js";
 import { serviceState } from "./service-control.js";
 import { metricsEnabled } from "./metrics.js";
 import { proxyApiKeys } from "./api-keys.js";
@@ -10,29 +12,44 @@ import type { ActivityQuery } from "./request-sources.js";
 import { modelCheckState } from "./model-checks.js";
 
 /** Local observations only: no login, token refresh, chat or quota probe. */
-export function operatorStatus(pool: SessionPool, activity: HttpActivity = httpActivity, query: Partial<ActivityQuery> = {}) {
-  const observed = usageObservations.snapshot(authenticationAccountKey());
+export function operatorStatus(pool: SessionPool, activity: HttpActivity = httpActivity, query: Partial<ActivityQuery> = {}, gateway?: AccountGateway, scope?: DashboardScope) {
+  if (gateway && scope?.role !== "operator") {
+    if (!scope) throw new Error("Dashboard credentials required.");
+    return { scope: scope.role, instance: { id: activity.instance.id }, models: scope.role === "application" ? gateway.availableModels(scope.keyId) : [],
+      sources: accountDashboardSources(activity, query, scope) };
+  }
+  const labels = gateway ? new Map(gateway.routingSnapshot().policy.accounts.map(account => [account.id, account.label])) : undefined;
+  const label = (accountId?: string | null) => accountId ? labels?.get(accountId) ?? accountId : "Legacy / unassigned";
+  const live = activity.snapshot();
+  const observed = gateway ? undefined : usageObservations.snapshot(authenticationAccountKey());
   return {
-    apiKeys: proxyApiKeys.status(),
+    ...(gateway ? { scope: "operator", accountGateway: true } : {}),
+    apiKeys: gateway ? { ...(gateway.applicationKeys() ?? { keys: [], legacyConfigured: false }), required: true } : proxyApiKeys.status(),
     metrics: { enabled: metricsEnabled(), path: "/v1/proxy/metrics" },
     service: serviceState(),
-    authentication: authenticationStatus(),
+    authentication: gateway ? { status: "gateway", expiresAt: null } : authenticationStatus(),
     uptimeSeconds: Math.floor(process.uptime()),
     requests: pool.status,
     instance: { ...activity.instance, host: process.env.NITRO_HOST || process.env.HOST || "127.0.0.1", port: Number(process.env.NITRO_PORT || process.env.PORT || 4141) },
-    activity: activity.snapshot(),
-    sources: activity.sources.snapshot(query),
+    activity: labels ? { ...live, live: live.live.map(row => ({ ...row, accountLabel: row.accountId ? label(row.accountId) : undefined })) } : live,
+    sources: (() => {
+      const sources = activity.sources.snapshot(query);
+      if (!gateway) return sources;
+      return { ...sources, recent: sources.recent.map(({ accountId, ...row }) => ({
+        ...row, accountLabel: label(accountId),
+      })) };
+    })(),
     alerts: activity.sources.alerts.snapshot(),
     notifications: activity.sources.alerts.notifications.summary(),
     storageHistory: activity.sources.storageHistory.summary(),
     backupSchedule: activity.sources.backups.summary(),
     modelCheck: modelCheckState(),
     models: getAvailableModels(),
-    lastRoute: observed.route,
+    lastRoute: observed?.route ?? null,
     recentErrors: recentOperationalErrors(),
-    budgets: Object.entries(METERED_BUDGETS).map(([key, value]) => {
+    budgets: gateway ? [] : Object.entries(METERED_BUDGETS).map(([key, value]) => {
       const exhausted = activePriorityAccessExhaustion(key);
-      const allowance = observed.budgets[key as MeteredBudget];
+      const allowance = observed?.budgets[key as MeteredBudget];
       return { id: key, label: value.label, allowance: allowance ? { daily: allowance.daily ?? null, weekly: allowance.weekly ?? null } : null, observedAt: allowance ? new Date(allowance.at).toISOString() : null, observation: allowance ? "last_observed" : "unknown", exhausted: !!exhausted, window: exhausted?.window ?? null, resetsAt: exhausted?.resetsAt.toISOString() ?? null, fallbackModel: priorityAccessFallbackModel(key as MeteredBudget) };
     }),
   };

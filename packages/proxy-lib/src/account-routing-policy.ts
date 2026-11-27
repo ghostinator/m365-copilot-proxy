@@ -5,7 +5,7 @@ import { CONFIG_DIR, atomicWritePrivate, getAvailableModels } from "@m365-copilo
 import { z } from "zod/v4";
 import { ApiKeyStore } from "./api-keys.js";
 
-const accountId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/i);
+import { accountIdSchema as accountId } from "./activity-schema.js";
 const keyId = z.union([z.uuid(), z.literal("legacy")]);
 const safeText = z.string().trim().min(1).max(100).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const modelId = z.string().trim().min(1).max(100);

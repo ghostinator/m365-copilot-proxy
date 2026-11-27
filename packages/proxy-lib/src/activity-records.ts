@@ -15,7 +15,7 @@ export const errorCategorySql = `CASE WHEN r.outcome=2 THEN 'cancelled'
   WHEN ${errorTypeSql} LIKE '%transport%' OR ${errorTypeSql} LIKE '%timeout%' OR ${errorTypeSql} LIKE '%network%' OR COALESCE(r.application_status,r.status) IN(502,503,504) THEN 'transport' ELSE 'other' END`;
 
 /** The page and full export use exactly the same filters. SQL identifiers are fixed. */
-export function requestSelection(query: ActivityQuery, now: number) {
+export function requestSelection(query: ActivityQuery, now: number, keyId?: string) {
   const conditions: string[] = [], bindings: Binding[] = [];
   if (query.range !== "all") { conditions.push("r.received_ms>=? AND r.received_ms<=?"); bindings.push(now - windows[query.range], now); }
   if (query.address) { conditions.push("s.address=?"); bindings.push(query.address); }
@@ -23,14 +23,15 @@ export function requestSelection(query: ActivityQuery, now: number) {
   if (query.requestKind === "chat") conditions.push(`r.endpoint IN(${CHAT_ENDPOINT_SQL_IDS},${endpoints.indexOf("/v1/proxy/model-check")})`);
   if (query.requestKind === "errors") conditions.push("r.outcome<>0");
   if (query.requestKind === "checks") conditions.push("r.self_check=1");
-  if (query.requestKey === "unattributed") conditions.push("r.application_id IS NULL");
+  if (keyId !== undefined) { conditions.push("r.application_id IN(SELECT id FROM request_applications WHERE key_id=?)"); bindings.push(keyId); }
+  else if (query.requestKey === "unattributed") conditions.push("r.application_id IS NULL");
   else if (query.requestKey) { conditions.push("r.application_id IN(SELECT id FROM request_applications WHERE key_id=?)"); bindings.push(query.requestKey); }
   if (query.requestId) { conditions.push("r.request_id=?"); bindings.push(uuidBytes(query.requestId)); }
   if (query.errorCategory !== "all") { conditions.push("r.outcome<>0", `(${errorCategorySql})=?`); bindings.push(query.errorCategory); }
   return { conditions, bindings, from: "FROM requests r JOIN systems s ON r.system_id=s.id" + (conditions.length ? " WHERE " + conditions.join(" AND ") : "") };
 }
-export const requestColumns = "r.*,s.address,a.key_id AS api_key_id,a.label AS api_key_label,t.first_byte_ms,t.queue_ms,t.attempts,t.failures,t.timeline,t.truncated,d.detail";
-export function withRequestDetails(from: string) { return from.replace("JOIN systems s ON r.system_id=s.id", "JOIN systems s ON r.system_id=s.id LEFT JOIN request_applications a ON a.id=r.application_id LEFT JOIN request_timings t ON t.request_id=r.request_id LEFT JOIN request_errors d ON d.request_id=r.request_id"); }
+export const requestColumns = "r.*,ac.account_id,s.address,a.key_id AS api_key_id,a.label AS api_key_label,t.first_byte_ms,t.queue_ms,t.attempts,t.failures,t.timeline,t.truncated,d.detail";
+export function withRequestDetails(from: string) { return from.replace("JOIN systems s ON r.system_id=s.id", "JOIN systems s ON r.system_id=s.id LEFT JOIN request_applications a ON a.id=r.application_id LEFT JOIN request_accounts ac ON ac.request_id=r.request_id LEFT JOIN request_timings t ON t.request_id=r.request_id LEFT JOIN request_errors d ON d.request_id=r.request_id"); }
 export function decodeRequest(row: Record<string, unknown>) {
-  return { id: uuidText(row.request_id as Uint8Array), address: String(row.address), receivedAt: new Date(Number(row.received_ms)).toISOString(), method: entry.shape.method.options[Number(row.method)], endpoint: endpoints[Number(row.endpoint)], source: Number(row.self_check) ? "self-check" : "application", status: Number(row.status), outcome: ["success", "error", "cancelled"][Number(row.outcome)], responseBytes: Number(row.bytes), durationMs: Number(row.duration_ms), model: row.model || null, servedModel: row.servedModel || null, clientSoftware: String(row.clientSoftware), streamed: row.streamed === null ? null : !!row.streamed, apiKeyId: row.api_key_id ?? null, apiKeyLabel: row.api_key_label ?? null, applicationStatus: row.application_status, firstByteMs: row.first_byte_ms ?? null, queueMs: row.queue_ms ?? null, upstreamAttempts: row.attempts ?? null, upstreamFailures: row.failures ?? null, timeline: row.timeline ? JSON.parse(String(row.timeline)) : [], timelineTruncated: !!row.truncated, timingRecorded: row.timeline !== null, diagnostic: row.detail ? JSON.parse(String(row.detail)).diagnostic ?? null : null };
+  return { accountId: (row.account_id ?? null) as string | null, id: uuidText(row.request_id as Uint8Array), address: String(row.address), receivedAt: new Date(Number(row.received_ms)).toISOString(), method: entry.shape.method.options[Number(row.method)], endpoint: endpoints[Number(row.endpoint)], source: Number(row.self_check) ? "self-check" : "application", status: Number(row.status), outcome: ["success", "error", "cancelled"][Number(row.outcome)], responseBytes: Number(row.bytes), durationMs: Number(row.duration_ms), model: row.model || null, servedModel: row.servedModel || null, clientSoftware: String(row.clientSoftware), streamed: row.streamed === null ? null : !!row.streamed, apiKeyId: row.api_key_id ?? null, apiKeyLabel: row.api_key_label ?? null, applicationStatus: row.application_status, firstByteMs: row.first_byte_ms ?? null, queueMs: row.queue_ms ?? null, upstreamAttempts: row.attempts ?? null, upstreamFailures: row.failures ?? null, timeline: row.timeline ? JSON.parse(String(row.timeline)) : [], timelineTruncated: !!row.truncated, timingRecorded: row.timeline !== null, diagnostic: row.detail ? JSON.parse(String(row.detail)).diagnostic ?? null : null };
 }

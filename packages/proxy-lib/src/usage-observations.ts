@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod/v4";
-import { CONFIG_DIR, atomicWritePrivate, authenticationAccountKey, getAvailableModels, METERED_BUDGETS, createLogger, type MeteredBudget } from "@m365-copilot/core";
+import { CONFIG_DIR, atomicWritePrivate, authenticationAccountKey, getAvailableModels, METERED_BUDGETS, meteredBudgetOf, createLogger, type MeteredBudget } from "@m365-copilot/core";
 
 const observation = z.object({ at: z.number().finite(), daily: z.number().finite().nonnegative().optional(), weekly: z.number().finite().nonnegative().optional() });
 const route = z.object({ at: z.number().finite(), requested: z.string().max(100), served: z.string().max(100) });
@@ -9,7 +10,7 @@ const budgetNames = z.enum(Object.keys(METERED_BUDGETS) as MeteredBudget[]);
 const budgetsSchema = z.partialRecord(budgetNames, observation);
 const increase = z.object({ from: z.number().finite().nonnegative(), to: z.number().finite().nonnegative(), fromAt: z.number().finite(), toAt: z.number().finite() });
 const increasesSchema = z.partialRecord(budgetNames, z.object({ daily: increase.optional(), weekly: increase.optional() }));
-const schema = z.object({ version: z.literal(1), budgets: budgetsSchema, increases: increasesSchema.optional(), route: route.optional() });
+const schema = z.object({ version: z.literal(1), budgets: budgetsSchema, increases: increasesSchema.optional(), exhaustion: z.partialRecord(budgetNames, z.number().finite()).optional(), route: route.optional() });
 type State = z.infer<typeof schema>;
 // A count stays true until its budget resets: the daily one at UTC midnight, the weekly one on Monday 00:00 UTC.
 // The route is only a "last seen" record, so it ages out after a week.
@@ -47,12 +48,13 @@ export class UsageObservations {
       const weekly = sameWeek(value.at, now) ? value.weekly : undefined;
       if (daily !== undefined || weekly !== undefined) budgets[key] = { at: value.at, ...(daily !== undefined ? { daily } : {}), ...(weekly !== undefined ? { weekly } : {}) };
     }
+    const exhaustion = Object.fromEntries(Object.entries(this.state.exhaustion ?? {}).filter(([, until]) => until > now)) as Partial<Record<MeteredBudget, number>>;
     const known = getAvailableModels();
     const route = this.state.route;
     return { budgets, route: route && freshRoute(route.at, now) && known.includes(route.requested) && known.includes(route.served) ? { ...route, fallbackUsed: route.requested !== route.served } : null,
-      ...(this.state.increases ? { increases: this.state.increases } : {}) };
+      ...(this.state.increases ? { increases: this.state.increases } : {}), ...(Object.keys(exhaustion).length ? { exhaustion } : {}) };
   }
-  record(account: string | null, requested: string, served: string, metering?: Record<string, number> | null, now = Date.now()) {
+  record(account: string | null, requested: string, served: string, metering?: Record<string, number> | null, now = Date.now(), exhaustedUntil?: number) {
     this.select(account);
     if (!account) return;
     // Keep the raw previous observation after its dashboard window expires. A
@@ -78,12 +80,18 @@ export class UsageObservations {
       }
       this.state.budgets[key] = next;
     }
+    const budget = meteredBudgetOf(served);
+    if (budget && typeof exhaustedUntil === "number" && Number.isFinite(exhaustedUntil) && exhaustedUntil > now) {
+      (this.state.exhaustion ??= {})[budget] = exhaustedUntil;
+    }
     try { atomicWritePrivate(join(this.directory, `quota-observations-${account}.json`), JSON.stringify(this.state) + "\n"); }
     catch { log.error("Could not save quota observations; chat delivery is unaffected. Check data-directory permissions and disk space."); }
   }
 }
 
 export const usageObservations = new UsageObservations();
+export const gatewayObservationKey = (accountId: string) =>
+  createHash("sha256").update("m365-gateway-quota-v1\0").update(accountId).digest("hex");
 export function recordUsageObservation(requested: string, served: string, metering?: Record<string, number> | null) {
   usageObservations.record(authenticationAccountKey(), requested, served, metering);
 }

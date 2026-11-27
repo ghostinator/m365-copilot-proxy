@@ -8,8 +8,9 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { networkInterfaces } from "node:os";
-import { entry, legacySchema, sourceAddress, CHAT_ENDPOINTS, CHAT_ENDPOINT_SQL_IDS, type SavedRequest, type ActivityQuery } from "./activity-schema.js";
+import { activityQuery, entry, legacySchema, sourceAddress, CHAT_ENDPOINTS, CHAT_ENDPOINT_SQL_IDS, type SavedRequest, type ActivityQuery } from "./activity-schema.js";
 
+const activityRangeOnly = (query: ActivityQuery) => activityQuery.parse({ range: query.range });
 const hour = 3_600_000;
 const windows = { "24h": 24 * hour, "7d": 7 * 24 * hour, "30d": 30 * 24 * hour, "90d": 90 * 24 * hour, "365d": 365 * 24 * hour };
 const methods = entry.shape.method.options, endpoints = entry.shape.endpoint.options;
@@ -59,6 +60,9 @@ export class ActivityDatabase {
           system_id INTEGER NOT NULL REFERENCES systems(id), method INTEGER NOT NULL, endpoint INTEGER NOT NULL,
           self_check INTEGER NOT NULL, status INTEGER NOT NULL, outcome INTEGER NOT NULL, bytes INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
           model TEXT NOT NULL, servedModel TEXT NOT NULL, clientSoftware TEXT NOT NULL, streamed INTEGER, application_status INTEGER);
+        CREATE TABLE IF NOT EXISTS request_accounts(
+          request_id BLOB PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE, account_id TEXT NOT NULL) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS request_accounts_identity ON request_accounts(account_id,request_id);
         CREATE INDEX IF NOT EXISTS requests_time ON requests(received_ms DESC, seq DESC);
         CREATE INDEX IF NOT EXISTS requests_system_time ON requests(system_id, received_ms DESC, seq DESC);
         CREATE INDEX IF NOT EXISTS requests_model_time ON requests(model, received_ms DESC, seq DESC);
@@ -122,6 +126,7 @@ export class ActivityDatabase {
     const result = this.statement("INSERT OR IGNORE INTO requests(request_id,received_ms,system_id,method,endpoint,self_check,status,outcome,bytes,duration_ms,model,servedModel,clientSoftware,streamed,application_status,application_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
       .run(uuidBytes(request.id), at, id, methods.indexOf(request.method), endpoints.indexOf(request.endpoint), Number(request.source === "self-check"), request.status, outcomes.indexOf(request.outcome), request.responseBytes, request.durationMs, request.model ?? "", request.servedModel ?? "", request.clientSoftware, request.streamed === null ? null : Number(request.streamed), request.applicationStatus, applicationId);
     if (!Number(result.changes)) return;
+    if (request.accountId !== null) this.statement("INSERT INTO request_accounts VALUES(?,?)").run(uuidBytes(request.id), request.accountId);
     this.statement("INSERT INTO request_timings VALUES(?,?,?,?,?,?,?)").run(uuidBytes(request.id), request.firstByteMs, request.queueMs, request.upstreamAttempts, request.upstreamFailures, JSON.stringify(request.timeline), Number(request.timelineTruncated));
     if (request.outcome !== "success") this.statement("INSERT INTO request_errors(request_id,detail) VALUES(?,?)").run(uuidBytes(request.id), JSON.stringify({ diagnostic: request.diagnostic, firstByteMs: request.firstByteMs, queueMs: request.queueMs, upstreamAttempts: request.upstreamAttempts, upstreamFailures: request.upstreamFailures }));
     const value = metrics(request);
@@ -190,8 +195,32 @@ export class ActivityDatabase {
       MIN(received_ms) AS firstSeen,MAX(received_ms) AS lastSeen FROM requests WHERE (received_ms>=? AND received_ms<?) OR (received_ms>=? AND received_ms<=?) GROUP BY system_id,model,servedModel,clientSoftware`;
     return { sql: `WITH parts AS(SELECT system_id,model,servedModel,clientSoftware,${fields.join(",")} FROM hourly WHERE hour_ms>=? AND hour_ms<? UNION ALL ${raw}), grouped AS(${grouped})`, bindings: [low, high, since, low, high, now, ...filterBindings] as Bind[], since };
   }
-  modelUsage(range: string, now = Date.now()) {
-    return modelUsage(this.db, range, now);
+  modelUsage(range: string, now = Date.now(), filter?: { keyId: string } | { accountId: string | null }) {
+    return modelUsage(this.db, range, now, filter);
+  }
+  scopedSnapshot(query: ActivityQuery, scope: { keyId: string } | { aggregate: true }, now = Date.now()) {
+    const keyId = "keyId" in scope ? scope.keyId : undefined;
+    const aggregateQuery = keyId === undefined ? { ...activityRangeOnly(query) } : query;
+    const selection = requestSelection(aggregateQuery, now, keyId);
+    const { from, bindings } = selection;
+    const raw = this.statement(`SELECT COUNT(*) AS total, COALESCE(SUM(r.self_check=0),0) AS applicationRequests,
+      COALESCE(SUM(r.self_check=1),0) AS selfChecks, COALESCE(SUM(r.endpoint IN(${CHAT_ENDPOINT_SQL_IDS})),0) AS chats,
+      COALESCE(SUM(r.outcome=1),0) AS failed, COALESCE(SUM(r.outcome=2),0) AS cancelled,
+      COALESCE(SUM(r.bytes),0) AS responseBytes, COUNT(DISTINCT r.system_id) AS systems,
+      AVG(r.duration_ms) AS averageDurationMs ${from}`).get(...bindings)!;
+    const summary = { total: Number(raw.total), applicationRequests: Number(raw.applicationRequests),
+      selfChecks: Number(raw.selfChecks), chats: Number(raw.chats), failed: Number(raw.failed),
+      cancelled: Number(raw.cancelled), responseBytes: Number(raw.responseBytes), systems: Number(raw.systems),
+      averageDurationMs: raw.averageDurationMs === null ? null : Number(raw.averageDurationMs) };
+    const total = keyId === undefined ? 0 : summary.total;
+    const offset = Math.min(query.offset, Math.max(0, Math.ceil(total / query.limit) - 1) * query.limit);
+    const recent = keyId === undefined ? [] : this.statement(`SELECT ${requestColumns} ${withRequestDetails(from)} ORDER BY r.received_ms DESC,r.seq DESC LIMIT ? OFFSET ?`)
+      .all(...bindings, query.limit, offset).map(row => {
+        const { accountId, diagnostic, ...record } = decodeRequest(row);
+        return record;
+      });
+    return { summary, recent, history: { total, offset, limit: query.limit },
+      from: query.range === "all" ? null : new Date(now - windows[query.range]).toISOString() };
   }
   snapshot(query: ActivityQuery, now = Date.now()) {
     const aggregate = this.aggregate(query, now);

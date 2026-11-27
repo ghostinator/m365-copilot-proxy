@@ -16,8 +16,13 @@ export function modelUsageBounds(range: string, now: number) {
 }
 
 /** Attribute each request and its attempts to the originally requested model. */
-export function modelUsage(db: DatabaseSync, range: string, now: number) {
+export function modelUsage(db: DatabaseSync, range: string, now: number, filter?: { keyId: string } | { accountId: string | null }) {
   const { from, to } = modelUsageBounds(range, now);
+  const where = !filter ? "" : "keyId" in filter
+    ? "AND r.application_id IN(SELECT id FROM request_applications WHERE key_id=?)"
+    : "AND account.account_id IS ?";
+  const accountJoin = filter && "accountId" in filter ? "LEFT JOIN request_accounts account USING(request_id)" : "";
+  const params = !filter ? [] : ["keyId" in filter ? filter.keyId : filter.accountId];
   const rows = db.prepare(`SELECT r.model, SUM(r.self_check=0) AS requests,
     SUM(r.self_check=0 AND r.outcome=1) AS failed, SUM(r.self_check=0 AND r.outcome=2) AS cancelled,
     SUM(CASE WHEN r.self_check=0 THEN COALESCE(t.attempts,0) ELSE 0 END) AS attempts,
@@ -25,10 +30,10 @@ export function modelUsage(db: DatabaseSync, range: string, now: number) {
     SUM(r.self_check=1) AS checks,
     SUM(CASE WHEN r.self_check=1 THEN COALESCE(t.attempts,0) ELSE 0 END) AS checkAttempts,
     MAX(r.received_ms) AS lastSeen
-    FROM requests r LEFT JOIN request_timings t USING(request_id)
+    FROM requests r LEFT JOIN request_timings t USING(request_id) ${accountJoin}
     WHERE r.received_ms BETWEEN ? AND ? AND r.model<>''
-    AND r.endpoint IN(${CHAT_ENDPOINT_SQL_IDS},${modelCheck})
-    GROUP BY r.model ORDER BY requests DESC,r.model`).all(from ?? 0, to);
+    AND r.endpoint IN(${CHAT_ENDPOINT_SQL_IDS},${modelCheck}) ${where}
+    GROUP BY r.model ORDER BY requests DESC,r.model`).all(from ?? 0, to, ...params);
   const models = rows.map(row => ({ model: String(row.model), requests: Number(row.requests),
     failed: Number(row.failed), cancelled: Number(row.cancelled), attempts: Number(row.attempts),
     fallbacks: Number(row.fallbacks), checks: Number(row.checks), checkAttempts: Number(row.checkAttempts),

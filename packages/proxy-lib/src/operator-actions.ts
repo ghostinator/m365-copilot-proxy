@@ -1,4 +1,5 @@
-import { accountGateway } from "./account-gateway.js";
+import { accountRoutingCommands, dashboardRoutingCommand } from "./dashboard-account-routing.js";
+import { accountGateway, type AccountGateway } from "./account-gateway.js";
 import { ClientProfiles } from "./client-profiles.js";
 import { dirname } from "node:path";
 import { backupScheduleSettings } from "./backup-scheduler.js";
@@ -20,6 +21,7 @@ import type { HttpActivity } from "./http-activity.js";
 
 const historyLog = createLogger("operator-history");
 const command = z.discriminatedUnion("action", [
+  ...accountRoutingCommands,
   z.object({ action: z.enum(["conversation-recording-status", "conversation-recording-stop", "conversation-recording-export", "conversation-recording-replay"]) }).strict(),
   z.object({ action: z.literal("conversation-recording-arm"), model: z.string().max(96).refine(model => getAvailableModels().includes(model)).optional() }).strict(),
   z.object({ action: z.literal("model-routes-preview") }).strict(),
@@ -57,16 +59,18 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("key-mode"), required: z.boolean() }).strict(),
   z.object({ action: z.enum(["status", "restart", "startup-enable", "startup-disable"]) }).strict(),
 ]);
-export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys, source?: string, gatewayEnabled = !!accountGateway()): Promise<Response> {
+export async function operatorAction(req: Request, activity: HttpActivity, access: OperatorAccess = operatorAccess, keys: ApiKeyStore = proxyApiKeys, source?: string, gateway: AccountGateway | undefined = accountGateway()): Promise<Response> {
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   if (req.method !== "POST") return Response.json({ error: { message: "Use POST." } }, { status: 405, headers });
   if (req.headers.get("origin") !== new URL(req.url).origin) return Response.json({ error: { message: "Same-origin management requests are required." } }, { status: 403, headers });
   if (!req.headers.get("content-type")?.startsWith("application/json")) return Response.json({ error: { message: "Expected application/json." } }, { status: 415, headers });
   let value: z.infer<typeof command>;
   try {
-    const bytes = await boundedBytes(new Response(req.body, { headers: req.headers.has("content-length") ? { "content-length": req.headers.get("content-length")! } : undefined }), 4096, requestSignal(req.signal, 10_000));
+    const maxBytes = gateway && access.allows(req) ? 256 * 1024 : 4096;
+    const bytes = await boundedBytes(new Response(req.body, { headers: req.headers.has("content-length") ? { "content-length": req.headers.get("content-length")! } : undefined }), maxBytes, requestSignal(req.signal, 10_000));
     value = command.parse(JSON.parse(bytes.toString("utf8")));
-  } catch { return Response.json({ error: { message: "Invalid operator command (maximum 4096 bytes)." } }, { status: 400, headers: { ...headers, Connection: "close" } }); }
+    if (bytes.length > 4096 && value.action !== "account-routing-preview" && value.action !== "account-routing-apply") throw new Error();
+  } catch { return Response.json({ error: { message: "Invalid operator command or request exceeds its size limit." } }, { status: 400, headers: { ...headers, Connection: "close" } }); }
   try {
     if (value.action === "admin-status") return Response.json({ configured: access.password.configured() }, { headers });
     if (value.action === "admin-login") {
@@ -75,9 +79,18 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
       return result ? Response.json(result, { headers }) : Response.json({ error: { message: "Administrator sign-in failed." } }, { status: 403, headers });
     }
     if (!access.allows(req)) return Response.json({ error: { message: "Management is locked. Sign in with the administrator password, or use a host grant for first-time setup/recovery." } }, { status: 403, headers });
+    if (value.action === "account-routing-status" || value.action === "account-routing-preview" || value.action === "account-routing-apply") {
+      try { return Response.json(dashboardRoutingCommand(gateway, value), { headers }); }
+      catch (error) {
+        const message = error instanceof Error && error.message.includes("revision")
+          ? "The routing revision has changed. Refresh and preview again."
+          : "Account policy validation failed or does not match the preview. Check enrolled accounts, current keys, registered models and the account order.";
+        return Response.json({ error: { message } }, { status: 409, headers });
+      }
+    }
     if (value.action === "model-routes-preview") return Response.json(modelRouteChanges(), { headers });
     if (value.action === "model-routes-reload") {
-      if (gatewayEnabled) throw new ModelRouteReloadError("Restart the account gateway to load a changed model registry.");
+      if (gateway) throw new ModelRouteReloadError("Restart the account gateway to load a changed model registry.");
       const preview = modelRouteChanges();
       if (value.revision !== preview.revision) throw new ModelRouteReloadError("The route file or live registry changed. Preview it again.");
       if (activity.snapshot().live.some(item => CHAT_ENDPOINTS.some(path => path === item.endpoint) || item.endpoint === "/v1/proxy/model-check") ||
@@ -91,6 +104,12 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
         }
       }
       return Response.json(modelRouteChanges(value.revision), { headers });
+    }
+    if (gateway && value.action === "conversation-recording-arm") {
+      return Response.json({ error: { message: "New conversation recordings are unavailable in account gateway mode." } }, { status: 409, headers });
+    }
+    if (gateway && value.action === "key-mode") {
+      return Response.json({ error: { message: "Account gateway mode always requires an application key." } }, { status: 409, headers });
     }
     const recorder = activity.sources.conversationRecorder;
     if (value.action === "conversation-recording-status") return Response.json(recorder.status(), { headers });

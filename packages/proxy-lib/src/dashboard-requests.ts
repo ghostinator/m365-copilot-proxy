@@ -17,7 +17,7 @@ function renderSourceHistory(){
   const entries=new Map();for(const e of [...live,...sourceRecords])if(!entries.has(e.id))entries.set(e.id,e);
   target.replaceChildren(...[...entries.values()].map(e=>{
     const address=e.address||e.clientAddress,active=e.outcome==='pending',elapsed=active?Math.max(0,Date.now()-Date.parse(e.receivedAt)):e.durationMs;
-    return requestInspector(e,(active?'LIVE · '+e.phase+' · ':'')+new Date(e.receivedAt).toLocaleString()+' · '+(sourceLabels[address]||address)+(e.apiKeyLabel?' · app '+e.apiKeyLabel:'')+' · '+e.method+' '+e.endpoint+' · '+(e.model||'model not recorded')+' · HTTP '+(e.status??'pending')+' · '+e.outcome+' · '+elapsed+' ms',opened.has(e.id));
+    return requestInspector(e,(active?'LIVE · '+e.phase+' · ':'')+new Date(e.receivedAt).toLocaleString()+' · '+(sourceLabels[address]||address)+(e.apiKeyLabel?' · app '+e.apiKeyLabel:'')+(e.accountLabel?' · account '+e.accountLabel:'')+' · '+e.method+' '+e.endpoint+' · '+(e.model||'model not recorded')+' · HTTP '+(e.status??'pending')+' · '+e.outcome+' · '+elapsed+' ms',opened.has(e.id));
   }));
   el('request-summary').textContent=live.length+' live requests · '+live.filter(e=>e.phase==='queued').length+' waiting in queue · live requests pinned above saved history';
   el('request-notice').textContent=requestError||'';

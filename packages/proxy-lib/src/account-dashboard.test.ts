@@ -1,0 +1,223 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HttpActivity } from "./http-activity.js";
+import { accountDashboardSources, type DashboardScope } from "./dashboard-account-routing.js";
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
+import { AccountGateway } from "./account-gateway.js";
+import { AffinityStore } from "./account-affinity.js";
+import { AccountRoutingStore } from "./account-routing-policy.js";
+import { ApiKeyStore } from "./api-keys.js";
+import { dashboardResponse } from "./dashboard.js";
+import { createApp } from "./index.js";
+import { operatorAccess } from "./operator-access.js";
+import { gatewayObservationKey, UsageObservations } from "./usage-observations.js";
+
+describe("account gateway dashboard reads", () => {
+  it("filters saved rows by the authenticated stable key and ignores a forged filters key", () => {
+    const activity = new HttpActivity();
+    try {
+      const a = { id: randomUUID(), label: "First app" };
+      const b = { id: randomUUID(), label: "Other app" };
+      for (const key of [a, b]) {
+        const trace = activity.begin("GET", "/v1/models")!;
+        trace.applicationKey(key);
+        trace(200);
+      }
+      const scope: DashboardScope = { role: "application", keyId: a.id };
+      const own = accountDashboardSources(activity, { requestKey: b.id }, scope);
+      expect(own.history.total).toBe(1);
+      expect(own.recent[0].apiKeyLabel).toBe(a.label);
+      expect(JSON.stringify(own)).not.toContain(b.label);
+      const aggregate = accountDashboardSources(activity, {}, { role: "aggregate" });
+      expect(aggregate.recent).toEqual([]);
+      expect(aggregate.summary.total).toBe(2);
+    } finally { activity.sources.close(); }
+  });
+});
+const model = "claude-opus";
+const dispose: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of dispose.splice(0)) await cleanup();
+  vi.unstubAllEnvs();
+});
+
+function gatewayFixture() {
+  const directory = mkdtempSync(join(tmpdir(), "m365-account-dashboard-"));
+  const keys = new ApiKeyStore(directory);
+  const first = keys.create("First fixture app");
+  const second = keys.create("Second fixture app");
+  const routing = new AccountRoutingStore(directory);
+  routing.save("missing", {
+    version: 1, defaultAccountOrder: "deny",
+    accounts: [{ id: "alpha", label: "Private Alpha", enabled: true, identityRef: "hidden-binding-reference" },
+      { id: "beta", label: "Private Beta", enabled: true, identityRef: "hidden-second-binding" }],
+    keys: [{ keyId: first.id, models: [model], accounts: ["alpha"] }, { keyId: second.id, models: ["gpt-5.5"], accounts: ["beta"] }],
+    models: [{ modelId: model, accounts: ["alpha"] }, { modelId: "gpt-5.5", accounts: ["beta"] }],
+  });
+  const done = Promise.withResolvers<{ model: string; status: number; upstreamAttempts: number; upstreamFailures: number; quota?: { metering?: Record<string, number>; exhaustedUntil?: number } }>();
+  const workers = {
+    enrolledIds: () => ["alpha", "beta"], status: () => ({ state: "ready" as const }),
+    start: async () => ({ state: "ready" as const }), close: async () => {},
+    run: vi.fn(async () => ({ status: 200, headers: new Headers({ "content-type": "text/event-stream" }),
+      body: new ReadableStream<Uint8Array>({ pull(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"id":"chat-test","model":"claude-opus","choices":[{"delta":{"role":"assistant"}}]}\n\n'));
+      } }, { highWaterMark: 0 }), completion: done.promise })),
+  };
+  const gateway = new AccountGateway({ keys, routing, affinity: new AffinityStore(directory), workers });
+  const app = createApp({}, gateway);
+  const grant = "m365_admin_fixture";
+  const allows = vi.spyOn(operatorAccess, "allows").mockImplementation(req =>
+    req.headers.get("origin") === new URL(req.url).origin && req.headers.get("x-m365-operator") === grant);
+  dispose.push(async () => { allows.mockRestore(); await app.close(); rmSync(directory, { recursive: true, force: true }); });
+  function get(path: string, headers: HeadersInit = {}, remoteAddress?: string) {
+    return app.fetch(new Request("http://localhost" + path, { headers }), { remoteAddress });
+  }
+  function post(path: string, body: object, headers: HeadersInit = {}) {
+    return app.fetch(new Request("http://localhost" + path, { method: "POST", headers: new Headers({ "Content-Type": "application/json", ...headers }), body: JSON.stringify(body) }));
+  }
+  const signed = { "x-m365-operator": grant, origin: "http://localhost" };
+  return { gateway, get, post, workers, done, routing, directory, first, second, signed,
+    auth: (key: { token: string }) => ({ Authorization: "Bearer " + key.token }),
+    command: (body: object, headers = signed) => post("/v1/proxy/operator", body, headers) };
+}
+
+it("keeps operator, two applications, and allowlisted aggregate views isolated", async () => {
+  const f = gatewayFixture();
+  vi.stubEnv("M365_DASHBOARD_READ_IPS", "192.0.2.10");
+  for (const key of [f.first, f.second]) { const response = await f.get("/v1/models", f.auth(key)); expect(response.status).toBe(200); await response.json(); }
+  const operator = await (await f.get("/v1/proxy/status", { "x-m365-operator": f.signed["x-m365-operator"], "sec-fetch-site": "same-origin" })).json();
+  expect(operator.scope).toBe("operator");
+  expect(operator.apiKeys.keys).toHaveLength(2);
+  expect(operator.sources.recent).toEqual(expect.arrayContaining([expect.objectContaining({ accountLabel: "Legacy / unassigned" })]));
+  const routing = await (await f.command({ action: "account-routing-status" })).text();
+  expect(routing).toContain("Private Alpha");
+  expect(routing).not.toContain("hidden-binding-reference");
+  for (const [own, other] of [[f.first, f.second], [f.second, f.first], [f.first, f.second]]) {
+    const status = await (await f.get("/v1/proxy/status?requestKey=" + other.id, f.auth(own))).json();
+    expect(status.scope).toBe("application");
+    expect(status.sources.recent).toHaveLength(1);
+    expect(status.sources.recent[0].apiKeyId).toBe(own.id);
+    expect(JSON.stringify(status)).not.toMatch(new RegExp(other.id + "|Private Alpha|accountId|diagnostic|allowance|backup"));
+    expect((await f.get("/v1/proxy/checks", f.auth(own))).status).toBe(403);
+    expect((await f.get("/v1/proxy/storage-history", f.auth(own))).status).toBe(403);
+    expect((await f.get("/v1/proxy/metrics", f.auth(own))).status).toBe(403);
+  }
+  const aggregate = await (await f.get("/v1/proxy/status", {}, "192.0.2.10")).json();
+  expect(aggregate).toMatchObject({ scope: "aggregate", sources: { recent: [], summary: { total: 2 } } });
+  expect(JSON.stringify(aggregate)).not.toMatch(/fixture app|Private Alpha|allowance/);
+  expect((await f.get("/v1/proxy/status", { authorization: "Bearer invalid" }, "192.0.2.10")).status).toBe(401);
+  expect((await f.post("/v1/proxy/operator", { action: "backup-list" }, { ...f.auth(f.first), origin: "http://localhost" })).status).toBe(403);
+  expect((await f.post("/v1/proxy/operator", { action: "export-create", query: {}, format: "json" }, { ...f.auth(f.first), origin: "http://localhost" })).status).toBe(403);
+
+  const models = await (await f.get("/v1/proxy/model-info", f.auth(f.first))).json();
+  expect(models.catalog.map((item: { id: string }) => item.id)).toEqual([model]);
+  expect(JSON.stringify(models)).not.toMatch(/allowance|budget|Private Alpha/);
+  const check = await f.post("/v1/proxy/model-check", { model }, f.signed);
+  expect(check.status).toBe(409);
+  expect((await check.json()).error.type).toBe("model_check_unavailable");
+  expect(f.workers.run).toHaveBeenCalledTimes(0);
+});
+
+it("requires a same-origin, exact and current preview before writing enrolled routes", async () => {
+  const f = gatewayFixture();
+  const status = await (await f.command({ action: "account-routing-status" })).json();
+  const body = { action: "account-routing-preview", revision: status.revision, policy: status.policy };
+  body.policy.accounts[0].label = "Renamed local label";
+  expect((await f.command(body, { ...f.signed, origin: "https://foreign.example" })).status).toBe(403);
+  const preview = await (await f.command(body)).json();
+  expect(preview.previewDigest).toMatch(/^[a-f0-9]{64}$/);
+  const apply = { ...preview, action: "account-routing-apply" };
+  const changed = structuredClone(apply);
+  changed.policy.accounts[0].label = "Different";
+  expect((await f.command(changed)).status).toBe(409);
+  const unknown = structuredClone(body);
+  unknown.policy.accounts.push({ id: "unknown", label: "Unknown", enabled: false });
+  expect((await f.command(unknown)).status).toBe(409);
+  expect((await f.command(apply)).status).toBe(200);
+  expect((await f.command(apply)).status).toBe(409);
+  expect(f.routing.read().policy.accounts[0]).toMatchObject({ label: "Renamed local label", identityRef: "hidden-binding-reference" });
+});
+
+it("records one cancelled request with observed late attempts and scopes allowance reads", async () => {
+  const f = gatewayFixture();
+  const response = await f.post("/v1/chat/completions", { model, stream: true, messages: [{ role: "user", content: "test" }] }, f.auth(f.first));
+  const reader = response.body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  const statusWhilePending = await (await f.get("/v1/proxy/status", f.auth(f.first))).json();
+  expect(statusWhilePending.sources.recent).toHaveLength(0);
+  f.done.resolve({ status: 499, model, upstreamAttempts: 2, upstreamFailures: 1, quota: { metering: { ClaudeOpusQueryDaily: 8 } } });
+  await new Promise(resolve => setImmediate(resolve));
+  const responseFor = async (account: string) => (await f.get("/v1/proxy/model-info?account=" + account, f.signed)).json();
+  const alpha = await responseFor("alpha");
+  expect(alpha.usage.models).toEqual([expect.objectContaining({ model, requests: 1, attempts: 2, cancelled: 1 })]);
+  expect(alpha.catalog.find((item: { id: string }) => item.id === model).allowance).toMatchObject({ daily: 8 });
+  const path = join(f.directory, "quota-observations-" + gatewayObservationKey("alpha") + ".json");
+  const original = readFileSync(path, "utf8");
+  const beta = await responseFor("beta");
+  expect(beta.usage.models).toEqual([]);
+  expect(beta.catalog.find((item: { id: string }) => item.id === model).allowance).toBeNull();
+  expect(readFileSync(path, "utf8")).toBe(original);
+  expect((await f.get("/v1/proxy/model-info?account=alpha", f.auth(f.first))).status).toBe(403);
+});
+
+it("retains observed quota reset evidence for only the worker that reported it", async () => {
+  const f = gatewayFixture();
+  const response = await f.post("/v1/chat/completions", { model, stream: true, messages: [{ role: "user", content: "test" }] }, f.auth(f.first));
+  const reader = response.body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  const exhaustedUntil = Date.now() + 60_000;
+  f.done.resolve({ status: 429, model, upstreamAttempts: 1, upstreamFailures: 1, quota: { exhaustedUntil } });
+  await new Promise(resolve => setImmediate(resolve));
+  const observations = new UsageObservations(f.directory);
+  expect(observations.snapshot(gatewayObservationKey("beta")).exhaustion).toBeUndefined();
+  expect(observations.snapshot(gatewayObservationKey("alpha")).exhaustion).toEqual({ opus: exhaustedUntil });
+  expect(f.gateway.accountStatus("alpha").exhaustedUntilByModel?.[model]).toBe(exhaustedUntil);
+  expect(f.gateway.accountStatus("beta").exhaustedUntilByModel?.[model]).toBeUndefined();
+});
+
+it("retains assignment without inventing attempts when a worker disappears", async () => {
+  const f = gatewayFixture();
+  const response = await f.post("/v1/chat/completions", { model, stream: true, messages: [{ role: "user", content: "test" }] }, f.auth(f.first));
+  const reader = response.body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  f.done.reject(new Error("offline worker fixture exit"));
+  await new Promise(resolve => setImmediate(resolve));
+  const status = await (await f.get("/v1/proxy/status", f.signed)).json();
+  expect(status.sources.recent).toEqual([expect.objectContaining({ accountLabel: "Private Alpha", upstreamAttempts: 0, outcome: "cancelled" })]);
+});
+
+it("clears account labels, preview and selected quota view on lock and ignores late results", async () => {
+  const elements = new Map<string, any>();
+  const el = (id: string) => {
+    if (!elements.has(id)) elements.set(id, {
+      textContent: "", value: "", children: [], dataset: {}, options: [], style: {},
+      setAttribute() {}, addEventListener() {}, querySelectorAll() { return []; },
+      replaceChildren(...children: unknown[]) { this.children = children; this.options = children; },
+    });
+    return elements.get(id);
+  };
+  const context = createContext({ document: { getElementById: el }, fetch: () => new Promise(() => {}),
+    AbortController, AbortSignal, URLSearchParams, clearTimeout, setTimeout, setInterval: () => 0 });
+  runInContext(await dashboardResponse("/dashboard-script")!.text(), context);
+  el("routing-label").value = "Private Alpha";
+  el("routing-diff").textContent = "Private Alpha";
+  el("model-account").replaceChildren("Private Alpha");
+  el("model-info-details").replaceChildren("Daily remaining: 8");
+  const late = Promise.withResolvers<object>();
+  Object.assign(context, { late: late.promise });
+  const reading = runInContext("dashboardGateway=true; operatorToken='fixture'; operatorCommand=()=>late; loadAccountRouting()", context);
+  runInContext("lockOperator()", context);
+  late.resolve({ enabled: true, revision: "late", accounts: [{ id: "alpha", label: "Private Alpha" }], policy: {} });
+  await reading;
+  expect(el("routing-label").value).toBe("");
+  expect(el("routing-diff").textContent).toBe("");
+  expect(el("model-account").children).toEqual([]);
+  expect(el("model-info-details").children).toEqual([]);
+});

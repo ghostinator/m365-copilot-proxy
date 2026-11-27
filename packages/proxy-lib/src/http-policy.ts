@@ -1,3 +1,4 @@
+import { gatewayDashboardScope } from "./dashboard-account-routing.js";
 import { accountGateway, gatewayError, type AccountGateway } from "./account-gateway.js";
 import { clientAuthorization, proxyApiKeys, type ApiKeyStore } from "./api-keys.js";
 import { createHash } from "node:crypto";
@@ -61,17 +62,21 @@ function dashboardReadIps(): string[] {
   });
 }
 
+export function dashboardReadAllowed(remoteAddress?: string): boolean {
+  const allowedIps = dashboardReadIps();
+  const peer = remoteAddress && allowedIps.length ? canonicalAddress(remoteAddress) : undefined;
+  return peer !== undefined && allowedIps.includes(peer);
+}
+
 export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remoteAddress?: string, gateway: AccountGateway | undefined = accountGateway()): Response | null {
   const { hostname, pathname } = new URL(req.url);
   let allowlisted: boolean;
   try {
-    const allowedIps = dashboardReadIps();
-    const peer = remoteAddress && allowedIps.length ? canonicalAddress(remoteAddress) : undefined;
-    allowlisted = peer !== undefined && allowedIps.includes(peer);
+    allowlisted = dashboardReadAllowed(remoteAddress);
   } catch {
     return Response.json({ error: { type: "configuration_error", message: "Dashboard IP allowlist configuration is invalid" } }, { status: 503 });
   }
-  const dashboardRead = !gateway && allowlisted && req.method === "GET" && DASHBOARD_READ_PATHS.has(pathname);
+  const dashboardRead = allowlisted && req.method === "GET" && DASHBOARD_READ_PATHS.has(pathname);
   if (!hostAllowed(hostname)) {
     let keyless = false;
     try { keyless = !gateway && keys.authorize(new Headers()).allowed; } catch { /* key configuration errors are reported below */ }
@@ -81,13 +86,15 @@ export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remo
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
   if (!pathname.startsWith("/v1/")) return null;
   if (!gateway && process.env.M365_ACCOUNT_GATEWAY === "1") return gatewayError(503, "Account gateway mode requires the standalone launcher.");
+  if (req.method === "GET" && /^\/v1\/proxy\/download\/(?:b_)?[A-Za-z0-9_-]{43}$/.test(pathname)) return null; // The handler checks the expiring one-use capability.
   if (gateway && pathname !== OPERATOR_PATH) {
+    if (pathname.startsWith("/v1/proxy/")) {
+      const scope = gatewayDashboardScope(req, gateway, allowlisted);
+      return scope instanceof Response ? scope : null;
+    }
     const access = gateway.authorize(req.headers);
-    if (access instanceof Response) return access;
-    if (pathname.startsWith("/v1/proxy/")) return gatewayError(403, "This management endpoint is unavailable in account gateway mode.");
-    return null;
+    return access instanceof Response ? access : null;
   }
-  if (req.method === "GET" && /^\/v1\/proxy\/download\/[A-Za-z0-9_-]{43}$/.test(pathname)) return null; // One-use, expiring download capability is checked by its handler.
   const requiresApplication = !gateway && allowlisted && (pathname === OPERATOR_PATH || (req.method !== "GET" && req.method !== "HEAD"));
   if (pathname === OPERATOR_PATH && !requiresApplication) return null; // Dedicated operator grant is checked by this route.
   try {
