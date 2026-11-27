@@ -1,11 +1,18 @@
 import { EventEmitter } from "node:events";
+import { appendFileSync } from "node:fs";
 let made = 0;
 export default class OfflineWebSocket extends EventEmitter {
   static OPEN = 1;
   readyState = 0;
   closed = false;
-  constructor() {
+  constructor(url) {
     super();
+    if (process.env.M365_TEST_ROUTE_TRACE) {
+      const params = new URL(url).searchParams;
+      appendFileSync(process.env.M365_TEST_ROUTE_TRACE, JSON.stringify({
+        conversation: params.get("ConversationId"), scenario: params.get("scenario"),
+      }) + "\n");
+    }
     this.number = ++made;
     queueMicrotask(() => {
       if (this.closed) return;

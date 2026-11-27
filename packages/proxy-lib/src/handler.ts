@@ -9,6 +9,7 @@ import {
   createLogger,
   trunc,
   getToneForModel,
+  getScenarioForModel,
   requestUsesAgent,
   isPremiumOnlyModel,
   noteAgentRouteDead,
@@ -314,13 +315,6 @@ async function handleLocked(
   }
   let model = fallbackModel ?? requestedModel;
   if (fallbackModel) log.info(`Priority access exhausted until ${knownExhaustion!.resetsAt.toISOString()} — serving ${requestedModel} with ${fallbackModel} (${PRIORITY_ACCESS_FALLBACK_ENV[requestedBudget!]})`);
-  if (conv.servedModel && conv.servedModel !== model) {
-    // The conversation was being served by another model (e.g. Opus 5.5 before
-    // the fallback): continue in a fresh M365 conversation with the full history.
-    log.info(`Conversation switches model ${conv.servedModel} → ${model}: fresh conversation, full history`);
-    session.newConversation();
-    conv.sentMessageCount = 0;
-  }
 
   // Which requests carry the declarative tool agent. GPT-the-chat-model won't
   // tool-call agent-less (0/4), so it needs the agent. Claude tool-calls reliably
@@ -339,6 +333,16 @@ async function handleLocked(
   // claude-* string into GPT-tone + agent-suppressed — the confab quadrant we
   // observed. One resolved tone drives both.
   let tone = getToneForModel(model);
+  const routeKey = () => {
+    const { scenario, licenseType } = getScenarioForModel(model);
+    return JSON.stringify([model, tone, scenario, licenseType]);
+  };
+  if (conv.servedRoute && conv.servedRoute !== routeKey()) {
+    // The route can change under the same model ID after an operator reload.
+    log.info(`Conversation changes route to ${model}: fresh conversation, full history`);
+    session.newConversation();
+    conv.sentMessageCount = 0;
+  }
   // Framing default follows the MODEL (defaultFramingForModel): the Claude,
   // GPT-6 and GPT-6 Sol tones get a user-voice relay (Sonnet reads the
   // `<system>`-tagged baseline as an injected prompt; on Opus it trips the
@@ -591,7 +595,7 @@ async function handleLocked(
       if (copilotStream.hasContent || fullText.length > 0) {
         noteRequestOutcome(false, convId); // clean response → degradation has lifted
         if (useToolAgent) noteAgentRouteAlive(tone); // the agent route answered on this account
-        conv.servedModel = model;
+        conv.servedRoute = routeKey();
         inputImages = []; // on the server now: a forcing retry in this conversation needn't resend them
         return { fullText };
       }

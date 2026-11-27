@@ -13,7 +13,7 @@ export interface ConversationState {
   sentMessageCount: number;
   lastAccessedAt: number;
   pendingNote: string | null;
-  servedModel?: string;
+  servedRoute?: string;
   history: string[];
   reply?: string;
   identity: string;

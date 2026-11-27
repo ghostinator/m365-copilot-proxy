@@ -27,6 +27,7 @@ writeFileSync(join(data, "server.json"), JSON.stringify({ host: "127.0.0.1", por
 const env = { ...process.env, M365_DATA_DIR: data, M365_CACHE_FILE: join(data, "cache.json"), M365_SECRETS_FILE: join(data, "absent.json"), M365_API_KEY: "", M365_NO_INTERACTIVE: "1", M365_ENABLE_INTERACTIVE_APPROVAL: "0", M365_FORCE_AGENT: "0", M365_SERVICE_RESTARTS: "0" };
 for (const key of ["HOST", "NITRO_HOST", "NITRO_PORT", "PORT", "NODE_PATH", "NITRO_UNIX_SOCKET", "M365_ALLOWED_ORIGINS", "M365_DEBUG", "M365_DUMP_FRAMES", "M365_METRICS"]) delete env[key];
 env.M365_TEST_NOTIFICATION_URL = notificationUrl;
+env.M365_TEST_ROUTE_TRACE = join(data, "fixture-routes.jsonl");
 env.NODE_OPTIONS = `--import=${pathToFileURL(join(root, "scripts/fixtures/chat-loader.mjs")).href}`;
 const command = async (...args) => (await promisify(execFile)(process.execPath, [launcher, ...args], { env, windowsHide: true, timeout: 30_000 })).stdout;
 // A real legacy v1 store is upgraded by the installed process, preserving sequence IDs.
@@ -128,6 +129,25 @@ try {
   assert((await listedRoutes()).includes(route.id));
   const refreshedModelInfo = await (await fetch(base + "/v1/proxy/model-info")).json();
   assert.equal(refreshedModelInfo.catalog.find(model => model.id === route.id).scenario, "OfficeWebPaidCopilot");
+  const messages = [{ role: "user", content: "offline route reload conversation" }];
+  const chatOnRoute = async messages => {
+    const result = await fetch(base + "/v1/chat/completions", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: route.id, messages }),
+    });
+    assert.equal(result.status, 200);
+    const { choices } = await result.json();
+    return { role: "assistant", content: choices[0].message.content };
+  };
+  const reply = await chatOnRoute(messages);
+  writeRoutes([route]);
+  const changedRoute = await previewRoutes();
+  assert.deepEqual(changedRoute.changed, [route.id]);
+  assert.equal((await reloadRoutes(changedRoute.revision)).status, 200);
+  await chatOnRoute([...messages, reply, { role: "user", content: "offline follow-up after the route changed" }]);
+  const [previousTurn, nextTurn] = readFileSync(env.M365_TEST_ROUTE_TRACE, "utf8").trim().split("\n").slice(-2).map(line => JSON.parse(line));
+  assert.equal(previousTurn.scenario, "OfficeWebPaidCopilot");
+  assert.equal(nextTurn.scenario, "OfficeWebIncludedCopilot");
+  assert.notEqual(previousTurn.conversation, nextTurn.conversation, "a changed route needs a fresh upstream conversation for the same model ID");
   assert.equal((await operator({ action: "profile-set", keyId: key.id, model: route.id })).status, 200);
   writeRoutes([]);
   const removal = await previewRoutes();

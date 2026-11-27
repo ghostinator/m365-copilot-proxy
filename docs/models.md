@@ -80,6 +80,8 @@ service restart. Update client configurations separately if they cache model IDs
 Use `{"version":1,"routes":[]}` to remove all imported routes. If the file is
 missing or invalid during reload, the proxy retains the current routes.
 An unchanged valid preview requires no action.
+The next turn on a changed route starts a fresh upstream conversation using the
+full history supplied by the client.
 
 The proxy accepts up to 100 routes and a 64 KiB file. Duplicate IDs, built-in IDs,
 retired tones, extra fields, or a malformed catalog reject the whole file. Startup
