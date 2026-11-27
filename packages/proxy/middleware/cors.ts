@@ -2,10 +2,11 @@
 import { corsHeaders, requestGate, httpActivity, proxyApiKeys, drainingResponse, clientErrorForRequest } from "@m365-copilot/proxy-lib";
 
 export default defineEventHandler(async (event) => {
+  const remoteAddress = event.node.req.socket.remoteAddress;
   const request = new Request(getRequestURL(event), { method: event.method, headers: getRequestHeaders(event) as HeadersInit });
   setResponseHeader(event, "X-M365-Proxy-Instance", httpActivity.instance.id);
   setResponseHeader(event, "X-M365-Proxy-Version", httpActivity.instance.version);
-  const finish = httpActivity.begin(request.method, new URL(request.url).pathname, (request.headers.get("x-m365-check") === "1" || new URL(request.url).pathname === "/v1/proxy/model-check"), event.node.req.socket.remoteAddress, request.headers.get("user-agent") ?? undefined);
+  const finish = httpActivity.begin(request.method, new URL(request.url).pathname, (request.headers.get("x-m365-check") === "1" || new URL(request.url).pathname === "/v1/proxy/model-check"), remoteAddress, request.headers.get("user-agent") ?? undefined);
   event.context.proxyActivity = finish;
   if (finish) {
     setResponseHeader(event, "X-M365-Request-Id", finish.id);
@@ -24,7 +25,7 @@ export default defineEventHandler(async (event) => {
     event.node.res.once("close", () => finish(event.node.res.writableFinished ? event.node.res.statusCode : 499));
   }
   for (const [key, value] of Object.entries(corsHeaders(request))) setResponseHeader(event, key, value);
-  const gate = requestGate(request) ?? drainingResponse(request);
+  const gate = requestGate(request, proxyApiKeys, remoteAddress) ?? drainingResponse(request);
   if (!gate && new URL(request.url).pathname !== "/v1/proxy/operator" && !new URL(request.url).pathname.startsWith("/v1/proxy/download/")) finish?.applicationKey(proxyApiKeys.authorize(request.headers).application);
   return gate ? await clientErrorForRequest(request, gate) : undefined;
 });

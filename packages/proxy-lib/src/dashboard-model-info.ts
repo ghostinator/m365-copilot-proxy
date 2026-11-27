@@ -16,7 +16,7 @@ export const modelInfoHtml = `<section><h2>Model usage</h2>
 <button id="get-model-info" type="button">Get model info</button>
 <p id="model-info-status" role="status"></p><dl id="model-info-details"></dl>
 </section><section><h2>Model route configuration</h2>
-<p>Edit <code>model-routes.json</code> on the proxy host. Unlock operator access in <a href="#settings">Settings</a> to preview and load route changes.</p>
+<p>Edit <code>model-routes.json</code> on the proxy host. To preview and load route changes, unlock Operator access in <a href="#settings">Settings</a>. If you use read-only access by IP, connect your API key under Settings → Connection first.</p>
 <fieldset id="model-route-controls" disabled><legend>Manage verified routes</legend>
 <button id="model-routes-preview" type="button">Preview route changes</button>
 <button id="model-routes-reload" type="button" disabled>Reload model routes</button></fieldset>

@@ -76,6 +76,34 @@ The key digest never enters SQLite. Additive upgrades preserve earlier request
 IDs, reports, timings and rollups. Back up the database before upgrading; older
 binaries reject schema 5, so rollback may also require the pre-upgrade database.
 
+## Read the dashboard from trusted peers
+
+In the proxy data directory's private `server.json`, set `dashboardReadIps`
+to an array of exact peer IP addresses and restart the proxy. Here is a sample configuration.
+
+```json
+{"dashboardReadIps":["100.100.100.10","fd7a:115c:a1e0::10"]}
+```
+
+Set `M365_DASHBOARD_READ_IPS` to a comma-separated list to override the file.
+Use an empty override or an empty array to disable the allowlist. CIDR
+ranges, wildcards, hostnames, ports and IPv6 zone identifiers are invalid.
+IPv4-mapped IPv6 peers match their IPv4 address. Configure the client address
+seen by the proxy's socket. Forwarding headers are ignored when matching peers,
+so allowlist an intermediary only if every caller reaching it is trusted.
+
+Listed clients can load the dashboard's GET status, model info, storage history
+and passive local checks without entering a key. Status includes operational
+history and application key labels. Use the proxy's IP in the dashboard URL
+or configure its name in `M365_ALLOWED_HOSTS`. Normal bind and origin checks
+still apply. Key requirements for other reads, including the API model list
+and the metrics endpoint, follow the ordinary endpoint policy.
+
+Clients at a listed address need a valid application key for API writes,
+chats, model capability checks and operator commands even in optional-key mode.
+In the dashboard, connect the key under **Settings → Connection** first, then
+sign in under **Operator access** to manage the proxy or reload model routes.
+
 ## Guided pi/OpenClaw setup
 
 Set an environment variable to the token you saved, then select its variable name:
