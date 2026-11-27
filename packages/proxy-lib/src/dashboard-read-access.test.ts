@@ -48,6 +48,23 @@ it("bypasses key authentication only for dashboard GETs from an exact socket IP"
   expect((await request("proxy/status", "192.0.2.10", undefined, "example.test")).status).toBe(421);
 });
 
+it("validates credentials explicitly presented by an allowlisted dashboard client", async () => {
+  const peer = "192.0.2.10";
+  const { id, token } = proxyApiKeys.create("Connection fixture");
+  expect((await request("proxy/status", peer)).status).toBe(200);
+  for (const headers of [
+    new Headers({ authorization: "Bearer invalid" }),
+    new Headers({ authorization: "" }),
+    new Headers({ "x-api-key": "invalid" }),
+  ]) {
+    expect((await request("proxy/status", peer, { headers })).status).toBe(401);
+  }
+  const headers = { authorization: "Bearer " + token };
+  expect((await request("proxy/status", peer, { headers })).status).toBe(200);
+  proxyApiKeys.revoke(id);
+  expect((await request("proxy/status", peer, { headers })).status).toBe(401);
+});
+
 it("requires a valid application key for writes and an operator grant for reload", async () => {
   const peer = "192.0.2.10";
   const { token } = proxyApiKeys.create("Dashboard fixture");

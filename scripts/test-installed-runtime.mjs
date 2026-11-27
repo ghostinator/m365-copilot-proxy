@@ -35,6 +35,7 @@ async function start(authenticated, extra = {}, dashboardReadIps) {
   }
   const env = { ...process.env, M365_DATA_DIR: dir, M365_CACHE_FILE: join(dir, "cache.json"), M365_SECRETS_FILE: join(dir, "absent.json"), M365_NO_INTERACTIVE: "1", M365_ENABLE_INTERACTIVE_APPROVAL: "0", M365_DEBUG: "", M365_TRACE: "", M365_LOG_STDOUT: "", M365_DUMP_FRAMES: "", M365_MAX_REQUEST_BYTES: "1024", ...extra };
   for (const key of ["HOST", "NITRO_HOST", "NITRO_PORT", "PORT", "NODE_OPTIONS", "NODE_PATH", "NITRO_UNIX_SOCKET", "M365_ALLOWED_ORIGINS"]) delete env[key];
+  env.M365_DASHBOARD_READ_IPS_FROM_CONFIG = "127.0.0.1";
   env.M365_FORCE_AGENT = "0";
   env.M365_METRICS = "0";
   const args = authenticated ? ["--import", pathToFileURL(join(root, "scripts/fixtures/chat-loader.mjs")).href] : [];
@@ -302,15 +303,17 @@ async function start(authenticated, extra = {}, dashboardReadIps) {
         req.once("error", reject);
         req.end();
       });
-      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2"), 200);
+      const disabled = extra.M365_DASHBOARD_READ_IPS === "";
+      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2"), disabled ? 401 : 200);
+      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2", { headers: { authorization: "Bearer invalid" } }), 401);
       assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.1", {
         headers: { "x-forwarded-for": "127.0.0.2", forwarded: "for=127.0.0.2", "x-real-ip": "127.0.0.2" },
       }), 401);
-      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2", { headers: { host: "rebound.invalid" } }), 421);
+      assert.equal(await fromSocket("/v1/proxy/status", "127.0.0.2", { headers: { host: "rebound.invalid" } }), disabled ? 401 : 421);
       assert.equal(await fromSocket("/v1/models", "127.0.0.2"), 401);
       assert.equal(await fromSocket("/v1/proxy/model-check", "127.0.0.2", { method: "POST" }), 401);
-      assert.equal(await fromSocket("/v1/proxy/operator", "127.0.0.2", { method: "POST", headers: { origin: base } }), 401);
-      console.log("PASS: standalone dashboard socket allowlist and forwarded-header rejection");
+      if (!disabled) assert.equal(await fromSocket("/v1/proxy/operator", "127.0.0.2", { method: "POST", headers: { origin: base } }), 401);
+      console.log(disabled ? "PASS: explicit empty dashboard allowlist overrides file state" : "PASS: standalone dashboard socket allowlist, inherited state replacement, and forwarded-header rejection");
     }
     const instance = JSON.parse(readFileSync(join(dir, "instance.json"), "utf8"));
     writeFileSync(join(dir, `shutdown-${instance.nonce}`), "stop");
@@ -330,7 +333,7 @@ async function start(authenticated, extra = {}, dashboardReadIps) {
 await start(false);
 await start(true, { M365_API_KEY: "" });
 await start(true, { M365_API_KEY: "offline-test-key" }, ["127.0.0.2"]);
-await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "throttled" });
+await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "throttled", M365_DASHBOARD_READ_IPS: "" }, ["127.0.0.2"]);
 await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "reconnect" });
 await start(true, { M365_API_KEY: "offline-test-key", M365_TEST_CHAT_MODE: "hold" });
 const clientDir = mkdtempSync(join(tmpdir(), "m365-clients-"));
