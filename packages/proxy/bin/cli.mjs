@@ -37,7 +37,10 @@ function settings() {
     if (!Array.isArray(config.dashboardReadIps) || !config.dashboardReadIps.every(address => typeof address === "string" && isIP(address) && !address.includes("%"))) {
       throw new Error("server.json dashboardReadIps must be an array of exact IP addresses");
     }
-    process.env.M365_DASHBOARD_READ_IPS ??= config.dashboardReadIps.join(",");
+    // A detached restart inherits the environment but must read the current file.
+    process.env.M365_DASHBOARD_READ_IPS_FROM_CONFIG = config.dashboardReadIps.join(",");
+  } else {
+    delete process.env.M365_DASHBOARD_READ_IPS_FROM_CONFIG;
   }
   if (config.apiKey && !process.env.M365_API_KEY) process.env.M365_API_KEY = config.apiKey;
   if (config.allowedOrigins && !process.env.M365_ALLOWED_ORIGINS) process.env.M365_ALLOWED_ORIGINS = config.allowedOrigins.join(",");

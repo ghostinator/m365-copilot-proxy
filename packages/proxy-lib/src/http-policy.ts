@@ -50,7 +50,7 @@ function canonicalAddress(address: string): string | undefined {
 }
 
 function dashboardReadIps(): string[] {
-  const value = process.env.M365_DASHBOARD_READ_IPS?.trim();
+  const value = (process.env.M365_DASHBOARD_READ_IPS ?? process.env.M365_DASHBOARD_READ_IPS_FROM_CONFIG)?.trim();
   if (!value) return [];
   return value.split(",").map(address => {
     const canonical = canonicalAddress(address.trim());
@@ -86,7 +86,8 @@ export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remo
     if (requiresApplication && !access.application) return Response.json({
       error: { type: "authentication_error", message: "This address requires a valid proxy API key for actions. In the dashboard, connect your key under Settings → Connection." },
     }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
-    if (!dashboardRead && !access.allowed) return Response.json({ error: { type: "authentication_error", message: "A valid proxy bearer token is required" } }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+    const presentedInvalidDashboardKey = dashboardRead && clientAuthorization(req.headers) !== null && !access.application;
+    if ((!dashboardRead && !access.allowed) || presentedInvalidDashboardKey) return Response.json({ error: { type: "authentication_error", message: "A valid proxy bearer token is required" } }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
   } catch { return Response.json({ error: { type: "key_configuration_error", message: "Application key configuration is unavailable" } }, { status: 503 }); }
 
   return null;
