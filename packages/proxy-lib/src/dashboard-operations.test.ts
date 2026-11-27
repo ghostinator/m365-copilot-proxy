@@ -5,8 +5,8 @@ async function dashboard() {
   const elements = new Map<string, any>(), blobs: Blob[] = [];
   const node = () => ({ textContent: "", value: "", hidden: false, disabled: false, children: [] as any[], dataset: {}, style: {}, listeners: {} as Record<string, Function>, attributes: {} as Record<string,string>, setAttribute(name: string,value: string) {this.attributes[name]=value}, querySelectorAll: () => [], addEventListener(event: string, callback: Function) { this.listeners[event] = callback; }, replaceChildren(...children: any[]) { this.children = children; }, append(...children: any[]) { this.children.push(...children); }, click() {}, focus() {} });
   const el = (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
-  const pending: { resolve: (value: any) => void; url: string }[] = [];
-  const context = createContext({ document: { getElementById: el, createElement: node }, fetch: (url: string) => new Promise(resolve => pending.push({ resolve, url })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
+  const pending: { resolve: (value: any) => void; url: string; headers?: HeadersInit }[] = [];
+  const context = createContext({ document: { getElementById: el, createElement: node }, fetch: (url: string, init?: RequestInit) => new Promise(resolve => pending.push({ resolve, url, headers: init?.headers })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
   runInContext(await dashboardResponse("/dashboard-script")!.text(), context);
   return { el, context, pending, blobs };
 }
@@ -233,4 +233,25 @@ it('clears private maintenance/profile state on lock and ignores a late manageme
  const {el,context,pending}=await dashboard();runInContext("operatorToken='grant';operatorExpiry=Date.now()+60000;maintenanceAccess(true);maintenanceAction({action:'profile-list'})",context);
  runInContext('lockOperator()',context);pending[1].resolve({ok:true,json:async()=>({profiles:[{label:'private app',defaultModel:'claude-sonnet',active:true}],keys:[]})});await new Promise(r=>setImmediate(r));
  expect(el('profile-controls').disabled).toBe(true);expect(el('update-controls').disabled).toBe(true);expect(el('profile-list').children).toHaveLength(0);expect(el('update-notes').textContent).toBe('');
+});
+it("attaches the connected application key to same-origin operator commands, sign-in and sign-out", async () => {
+  const { el, context, pending } = await dashboard();
+  const command = runInContext("key='application-credential';operatorToken='grant';operatorExpiry=Date.now()+60000;operatorCommand({action:'unlock'})", context);
+  expect(pending[1]).toMatchObject({ url: "/v1/proxy/operator", headers: {
+    Authorization: "Bearer application-credential", "X-M365-Operator": "grant",
+  } });
+  pending[1].resolve({ ok: true, json: async () => ({}) });
+
+  await command;
+  const login = el("admin-login").listeners.submit({ preventDefault() {} });
+  expect(pending[2]).toMatchObject({ url: "/v1/proxy/operator", headers: { Authorization: "Bearer application-credential" } });
+  pending[2].resolve({ ok: false, json: async () => ({ error: { message: "test sign-in result" } }) });
+  await login;
+
+  runInContext("operatorToken='m365_admin_test'", context);
+  el("operator-lock").listeners.click();
+  expect(pending[3]).toMatchObject({ url: "/v1/proxy/operator", headers: {
+    Authorization: "Bearer application-credential", "X-M365-Operator": "m365_admin_test",
+  } });
+  pending[3].resolve({ ok: true });
 });
