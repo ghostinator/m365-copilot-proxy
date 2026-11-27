@@ -79,7 +79,7 @@ it("fails closed on competing persisted anchors", () => {
   const first = store.reserve(input(), "account-a");
   const db = database();
   try {
-    db.prepare("INSERT INTO assignments SELECT 'competing-id', key_id, 'account-b', explicit_id, initial_request, touched FROM assignments WHERE id = ?").run(first.id);
+    db.prepare("INSERT INTO assignments (id, key_id, account_id, explicit_id, initial_request, touched, shared_initial) SELECT 'competing-id', key_id, 'account-b', explicit_id, initial_request, touched, shared_initial FROM assignments WHERE id = ?").run(first.id);
     db.prepare("INSERT INTO anchors SELECT 'competing-id', scope, request, acknowledged FROM anchors WHERE assignment_id = ?").run(first.id);
   } finally {
     db.close();
@@ -96,12 +96,9 @@ it("scopes explicit IDs by key and requires an unused ID for fresh history", () 
   expect(store.lookup(input(next, "private-id", true)).kind).toBe("ambiguous");
   expect(store.lookup(input(next, undefined, true)).kind).toBe("ambiguous");
   expect(store.lookup(input(next, "private-id"))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-a" } });
-  const clone = store.reserve(input(next, "new-id", true), "account-b");
-  expect(clone.accountId).toBe("account-b");
-  const cloneReply = { ...reply, content: "reply to the cloned history" };
-  store.acknowledge(clone.id, clone.requestFingerprint, messageDigest(cloneReply));
-  expect(store.lookup(input([...next, cloneReply, followup], "new-id"))).toMatchObject({ kind: "pinned", assignment: { accountId: "account-b" } });
-  expect(store.lookup(input(next, "private-id")).kind).toBe("ambiguous");
+  expect(store.lookup(input(next, "new-id", true)).kind).toBe("ambiguous");
+  const clean = [{ ...opener, content: "clean start" }];
+  expect(store.reserve(input(clean, "new-id", true), "account-b")).toMatchObject({ accountId: "account-b" });
 });
 
 it("keeps route affinity when tool definitions or tool choice change", () => {
@@ -167,7 +164,7 @@ it("rejects a known explicit ID that conflicts with transcript ownership, even a
   }, "id-b");
   expect(store.lookup(changedScope).kind).toBe("ambiguous");
   expect(() => store.reserve(changedScope, "account-b")).toThrow();
-  expect(store.reserve(input(next, "id-fresh", true), "account-b")).toMatchObject({ accountId: "account-b" });
+  expect(store.lookup(input(next, "id-fresh", true)).kind).toBe("ambiguous");
 });
 
 it("preserves confirmed and pending ownership when a caller adds or removes an explicit ID", () => {
@@ -224,4 +221,60 @@ it("bounds stored anchors while protecting pending retries and rejecting unrecog
   } finally {
     db.close();
   }
+});
+
+it("rejects fresh requests containing assistant or tool history even with an unused ID", () => {
+  const store = open();
+  expect(store.lookup(input(next, "new-id", true)).kind).toBe("ambiguous");
+  expect(store.lookup(input([{ role: "tool", content: "result" }, followup], "new-id", true)).kind).toBe("ambiguous");
+
+  const existing = store.reserve(input(), "account-a");
+  expect(store.lookup(input([opener, followup], "new-id", true)).kind).toBe("ambiguous");
+  expect(store.lookup(input())).toMatchObject({ kind: "pinned", assignment: existing });
+});
+
+it("never reassigns an unnamed retry after a same-text clean start gets a different account", () => {
+  const store = open();
+  const original = store.reserve(input(), "account-a");
+  store.acknowledge(original.id, original.requestFingerprint, messageDigest(reply));
+  const other = store.reserve(input([opener], "id-b", true), "account-b");
+  expect(other.accountId).toBe("account-b");
+  expect(store.lookup(input([opener], "id-b"))).toMatchObject({ kind: "pinned", assignment: other });
+  const otherReply = { ...reply, content: "another route's reply" };
+  store.acknowledge(other.id, other.requestFingerprint, messageDigest(otherReply));
+  expect(store.lookup(input()).kind).toBe("ambiguous");
+  expect(store.lookup(input(next)).kind).toBe("ambiguous");
+  expect(store.lookup(input([opener, otherReply, followup], "id-b"))).toMatchObject({ kind: "pinned", assignment: { id: other.id } });
+});
+
+it("remembers that a clean opener was shared after the competing assignment is evicted", () => {
+  let now = 0;
+  const store = open({ now: () => now, maxAssignments: 2 });
+  const original = store.reserve(input([opener], "id-a", true), "account-a");
+  store.acknowledge(original.id, original.requestFingerprint, messageDigest(reply));
+  now += 1;
+  const other = store.reserve(input([opener], "id-b", true), "account-b");
+  const otherReply = { ...reply, content: "different reply" };
+  store.acknowledge(other.id, other.requestFingerprint, messageDigest(otherReply));
+  now += 1;
+  store.reserve(input(next, "id-a"), "account-a");
+  now += 1;
+  const clean = [{ ...opener, content: "different and entirely clean" }];
+  store.reserve(input(clean, "id-c", true), "account-c");
+  expect(store.lookup(input([followup], "id-b")).kind).toBe("ambiguous");
+  expect(store.lookup(input()).kind).toBe("ambiguous");
+  expect(store.lookup(input(next)).kind).toBe("ambiguous");
+  expect(store.lookup(input(next, "id-a"))).toMatchObject({ kind: "pinned", assignment: { id: original.id } });
+});
+
+it("keeps unnamed retries ambiguous when the other same-text branch loses its receipt", () => {
+  const store = open({ maxAnchors: 1 });
+  const original = store.reserve(input(), "account-a");
+  store.acknowledge(original.id, original.requestFingerprint, messageDigest(reply));
+  const other = store.reserve(input([opener], "id-b", true), "account-b");
+  const otherReply = { ...reply, content: "distinct receipt that will be pruned" };
+  store.acknowledge(other.id, other.requestFingerprint, messageDigest(otherReply));
+  store.reserve(input([opener, otherReply, followup], "id-b"), "account-b");
+  expect(store.lookup(input(next)).kind).toBe("ambiguous");
+  expect(store.lookup(input([opener, otherReply, { ...followup, content: "other branch" }], "id-b")).kind).toBe("ambiguous");
 });

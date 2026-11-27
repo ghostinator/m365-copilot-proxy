@@ -45,7 +45,7 @@ export type AffinityMatch =
 export class AffinityConflict extends Error {
   constructor(readonly kind: "ambiguous" | "unbound-continuation") {
     super(kind === "ambiguous"
-      ? "Conversation affinity is ambiguous or the fresh conversation ID is missing or already used."
+      ? "Conversation affinity is ambiguous. A fresh conversation requires an unused ID and clean history."
       : "Conversation history has no account assignment. Use a new conversation ID and explicitly start fresh.");
     this.name = "AffinityConflict";
   }
@@ -98,6 +98,7 @@ export class AffinityStore {
           account_id TEXT NOT NULL,
           explicit_id TEXT,
           initial_request TEXT NOT NULL,
+          shared_initial INTEGER NOT NULL DEFAULT 0,
           touched INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS assignments_explicit ON assignments(key_id, explicit_id);
@@ -159,8 +160,18 @@ export class AffinityStore {
         this.db.prepare("UPDATE assignments SET touched = ?, explicit_id = COALESCE(explicit_id, ?) WHERE id = ?")
           .run(now, fingerprints.explicitId, assignment.id);
       } else {
-        this.db.prepare("INSERT INTO assignments (id, key_id, account_id, explicit_id, initial_request, touched) VALUES (?, ?, ?, ?, ?, ?)")
-          .run(assignment.id, input.keyId, accountId, fingerprints.explicitId, fingerprints.request, now);
+        this.db.prepare(`
+          INSERT INTO assignments (id, key_id, account_id, explicit_id, initial_request, touched, shared_initial)
+          VALUES (?, ?, ?, ?, ?, ?, EXISTS (
+            SELECT 1 FROM assignments WHERE key_id = ? AND initial_request = ?
+              AND (account_id <> ? OR shared_initial = 1)
+          ))
+        `).run(assignment.id, input.keyId, accountId, fingerprints.explicitId, fingerprints.request, now,
+          input.keyId, fingerprints.request, accountId);
+        this.db.prepare(`
+          UPDATE assignments SET shared_initial = 1
+          WHERE key_id = ? AND initial_request = ? AND account_id <> ?
+        `).run(input.keyId, fingerprints.request, accountId);
         const evicted = this.db.prepare(`
           DELETE FROM assignments WHERE id IN (
             SELECT id FROM assignments ORDER BY touched DESC, rowid DESC LIMIT -1 OFFSET ?
@@ -195,38 +206,42 @@ export class AffinityStore {
     const { explicitId, request, scope, prefixes } = fingerprints;
     const cutoff = now - IDLE_MS;
     const explicit = explicitId === null ? [] : this.db.prepare(`
-      SELECT id, account_id AS accountId FROM assignments
+      SELECT id, account_id AS accountId, initial_request AS initialRequest FROM assignments
       WHERE key_id = ? AND explicit_id = ? AND touched >= ? LIMIT 2
     `).all(input.keyId, explicitId, cutoff);
     const retired = explicitId !== null && this.db.prepare(`
       SELECT 1 FROM retired_ids WHERE key_id = ? AND explicit_id = ?
     `).get(input.keyId, explicitId);
     if (retired || explicit.length > 1) return { kind: "ambiguous" };
-    if (input.fresh) return explicitId !== null && !explicit.length ? { kind: "new" } : { kind: "ambiguous" };
+    if (input.fresh && (explicitId === null || explicit.length || input.hasPriorTurns)) return { kind: "ambiguous" };
 
-    // The longest recognized prefix lets a deliberately cloned conversation establish its own history.
     // Transcript ownership is independent of the ID and tool scope the caller supplied.
     const transcript = this.db.prepare(`
-      WITH prefixes AS MATERIALIZED (SELECT key AS depth, value AS digest FROM json_each(?)),
+      WITH prefixes AS MATERIALIZED (SELECT value AS digest FROM json_each(?)),
       evidence AS (
-        SELECT id AS assignment_id, ? AS depth FROM assignments WHERE key_id = ? AND initial_request = ?
+        SELECT id AS assignment_id FROM assignments WHERE key_id = ? AND initial_request = ?
         UNION
-        SELECT assignment_id, depth FROM prefixes JOIN anchors ON request = digest
+        SELECT assignment_id FROM prefixes JOIN anchors ON request = digest
           WHERE scope = ? AND (acknowledged = '' OR request = ?)
         UNION
-        SELECT assignment_id, depth FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ?
-      ),
-      active AS (
-        SELECT id, account_id AS accountId, depth FROM evidence
-        JOIN assignments ON id = assignment_id WHERE touched >= ?
+        SELECT assignment_id FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ?
       )
-      SELECT DISTINCT id, accountId FROM active
-      WHERE depth = (SELECT MAX(depth) FROM active) LIMIT 2
-    `).all(prefixes, input.transcript.length, input.keyId, request, scope, request, scope, cutoff);
+      SELECT id, account_id AS accountId, initial_request AS initialRequest, shared_initial AS sharedInitial
+      FROM evidence JOIN assignments ON id = assignment_id WHERE touched >= ?
+      ORDER BY (initial_request <> ?) DESC LIMIT 2
+    `).all(prefixes, input.keyId, request, scope, request, scope, cutoff, request);
+    if (input.fresh) return transcript.some(row => row.initialRequest !== request)
+      ? { kind: "ambiguous" } : { kind: "new" };
     const byId = explicit[0], byHistory = transcript[0];
-    if (transcript.length > 1 || (byId && byHistory && byId.id !== byHistory.id)) return { kind: "ambiguous" };
+    // Remember shared clean starts after one branch's anchors or assignment disappear.
+    if (!byId && byHistory?.sharedInitial) return { kind: "ambiguous" };
+    const exactKnownStart = byId?.initialRequest === request && !input.hasPriorTurns
+      && transcript.every(row => row.initialRequest === request);
+    if (!exactKnownStart && (transcript.length > 1 || (byId && byHistory && byId.id !== byHistory.id))) {
+      return { kind: "ambiguous" };
+    }
     if (byId && !byHistory && input.hasPriorTurns) return { kind: "ambiguous" };
-    const row = byHistory ?? byId;
+    const row = byId ?? byHistory;
     if (row) return { kind: "pinned", assignment: { id: String(row.id), accountId: String(row.accountId), requestFingerprint: request } };
     return { kind: input.hasPriorTurns || explicitId !== null ? "unbound-continuation" : "new" };
   }
