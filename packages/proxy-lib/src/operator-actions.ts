@@ -108,6 +108,9 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     if (gateway && value.action === "conversation-recording-arm") {
       return Response.json({ error: { message: "New conversation recordings are unavailable in account gateway mode." } }, { status: 409, headers });
     }
+    if (gateway && (value.action === "update-apply" || value.action === "update-rollback")) {
+      return Response.json({ error: { message: "Managed release activation is unavailable in account gateway mode. Use the host rollout guide." } }, { status: 409, headers });
+    }
     if (gateway && value.action === "key-mode") {
       return Response.json({ error: { message: "Account gateway mode always requires an application key." } }, { status: 409, headers });
     }
@@ -119,6 +122,9 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     if (value.action === "conversation-recording-replay") {
       const recording = recorder.exportData();
       return Response.json({ replay: recording ? replayRecording(recording) : null, recordingStartedAt: recording?.startedAt ?? null }, { headers });
+    }
+    if (gateway && (value.action === "profile-set" || value.action === "profile-remove")) {
+      return Response.json({ error: { message: "Manage application defaults under Account routing in gateway mode." } }, { status: 409, headers });
     }
     if(value.action==='profile-list')return Response.json(new ClientProfiles(dirname(keys.path)).snapshot(keys),{headers});
     if(value.action==='profile-set'||value.action==='profile-remove')return Response.json(new ClientProfiles(dirname(keys.path)).set(value.keyId,value.action==='profile-set'?value.model:null,keys),{headers});

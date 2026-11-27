@@ -135,12 +135,13 @@ export async function main(args) {
     else if(action==='stage'&&args.length===3)console.log(JSON.stringify(await updates.stage(args[2])));
     else throw Error('Use update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover');return;
   }
-  if (existsSync(join(dataDir, migrationLock)) && ["serve", "login", "setup"].includes(command)) throw new Error("Account migration is in progress.");
+  if (existsSync(join(dataDir, migrationLock)) && ["serve", "login", "setup", "keys", "client"].includes(command)) throw new Error("Account migration is in progress.");
   const config = settings();
   const runtime = await import(runtimeUrl.href);
   runtime.validateBind(config.host, runtime.proxyApiKeys, config.accountGateway);
   if(command==='update'){
     if(!['apply','rollback'].includes(args[1])||args.length!==2)throw Error('Use update apply or update rollback');
+    if(config.accountGateway)throw Error("Managed release activation is unavailable in account gateway mode. Use the host rollout guide.");
     const host=['0.0.0.0','::'].includes(config.host)?'127.0.0.1':config.host,base='http://'+(host.includes(':')?'['+host+']':host)+':'+config.port;
     const grant=runtime.operatorAccess.grant();const result=await fetch(base+'/v1/proxy/operator',{method:'POST',headers:{origin:base,'content-type':'application/json','x-m365-operator':grant.token},body:JSON.stringify({action:'update-'+args[1]}),signal:AbortSignal.timeout(30000)});
     if(!result.ok)throw Error('Update was not accepted; check staged release and runtime status');console.log(JSON.stringify(await result.json()));return;

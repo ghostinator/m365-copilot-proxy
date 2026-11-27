@@ -87,6 +87,10 @@ export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remo
   if (!pathname.startsWith("/v1/")) return null;
   if (!gateway && process.env.M365_ACCOUNT_GATEWAY === "1") return gatewayError(503, "Account gateway mode requires the standalone launcher.");
   if (req.method === "GET" && /^\/v1\/proxy\/download\/(?:b_)?[A-Za-z0-9_-]{43}$/.test(pathname)) return null; // The handler checks the expiring one-use capability.
+  if (gateway && allowlisted && req.method !== "GET" && req.method !== "HEAD") {
+    const access = gateway.authorize(req.headers);
+    if (access instanceof Response) return access;
+  }
   if (gateway && pathname !== OPERATOR_PATH) {
     if (pathname.startsWith("/v1/proxy/")) {
       const scope = gatewayDashboardScope(req, gateway, allowlisted);

@@ -76,8 +76,8 @@ function gatewayFixture() {
   function get(path: string, headers: HeadersInit = {}, remoteAddress?: string) {
     return app.fetch(new Request("http://localhost" + path, { headers }), { remoteAddress });
   }
-  function post(path: string, body: object, headers: HeadersInit = {}) {
-    return app.fetch(new Request("http://localhost" + path, { method: "POST", headers: new Headers({ "Content-Type": "application/json", ...headers }), body: JSON.stringify(body) }));
+  function post(path: string, body: object, headers: HeadersInit = {}, remoteAddress?: string) {
+    return app.fetch(new Request("http://localhost" + path, { method: "POST", headers: new Headers({ "Content-Type": "application/json", ...headers }), body: JSON.stringify(body) }), { remoteAddress });
   }
   const signed = { "x-m365-operator": grant, origin: "http://localhost" };
   return { gateway, get, post, workers, done, routing, directory, first, second, signed,
@@ -120,6 +120,40 @@ it("keeps operator, two applications, and allowlisted aggregate views isolated",
   expect(check.status).toBe(409);
   expect((await check.json()).error.type).toBe("model_check_unavailable");
   expect(f.workers.run).toHaveBeenCalledTimes(0);
+});
+
+it("requires an application key alongside the operator grant for an allowlisted peer", async () => {
+  const f = gatewayFixture();
+  const peer = "192.0.2.10";
+  vi.stubEnv("M365_DASHBOARD_READ_IPS", peer);
+  const route = "/v1/proxy/operator";
+  const command = { action: "account-routing-status" };
+  expect((await f.post(route, command, f.signed, peer)).status).toBe(401);
+  expect((await f.post(route, command, { ...f.signed, Authorization: "Bearer invalid" }, peer)).status).toBe(401);
+  expect((await f.post(route, command, { ...f.auth(f.first), origin: "http://localhost" }, peer)).status).toBe(403);
+  expect((await f.post(route, command, { ...f.signed, ...f.auth(f.first) }, peer)).status).toBe(200);
+  expect((await f.post(route, command, f.signed, "127.0.0.1")).status).toBe(200);
+});
+
+it("rejects changes to legacy application profiles in account gateway mode", async () => {
+  const f = gatewayFixture();
+  for (const command of [
+    { action: "profile-set", keyId: f.first.id, model },
+    { action: "profile-remove", keyId: f.first.id },
+  ]) {
+    const response = await f.command(command);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.message).toContain("Account routing");
+  }
+});
+
+it("refuses managed release activation in account gateway mode", async () => {
+  const f = gatewayFixture();
+  for (const action of ["update-apply", "update-rollback"]) {
+    const response = await f.command({ action });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.message).toContain("Managed release activation is unavailable");
+  }
 });
 
 it("requires a same-origin, exact and current preview before writing enrolled routes", async () => {

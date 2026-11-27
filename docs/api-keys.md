@@ -128,9 +128,11 @@ Existing active named keys and a legacy configured API key retain their IDs
 and credentials. Migration pins their initial rules to the original account,
 and preserves active named-key default model presets. Model listing reflects the
 key's permitted models. Configure newly created keys under **Settings →
-Account routing** before using them for completions.
+Account routing** before using them for completions. Set gateway application
+defaults in the same panel.
 
 An application key authorizes its own status and model usage. Shared diagnostics
-and administrative commands require operator access. Full-history continuations
+and administrative commands require operator access. Dashboard IP allowlist
+entries still require an application key for actions. Full-history continuations
 from before migration can resume on the original account while the migrated key
 remains exclusively pinned there. Granting that key access to another account permanently ends the migration exception.

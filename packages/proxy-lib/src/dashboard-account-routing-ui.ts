@@ -101,7 +101,8 @@ async function loadAccountRouting(){
     const result=await operatorCommand({action:'account-routing-status'});
     if(generation!==operatorLoginGeneration)return;
     accountRoutingAccess(result.enabled);if(!result.enabled)return;
-    dashboardGateway=true;routingState=result;routingDraft=structuredClone(result.policy);
+    dashboardGateway=true;el('legacy-application-profiles').hidden=true;el('profile-controls').disabled=true;
+    routingState=result;routingDraft=structuredClone(result.policy);
     el('key-allow-keyless').disabled=true;el('key-require').disabled=true;
     routingOptions('routing-account',result.accounts.map(account=>[account.id,account.label]));routingAccountEditor();
     routingRuleEditor();el('routing-editor').disabled=false;el('routing-preview').disabled=false;
