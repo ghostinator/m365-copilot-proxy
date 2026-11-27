@@ -6,7 +6,7 @@ async function dashboard() {
   const node = () => ({ textContent: "", value: "", hidden: false, disabled: false, children: [] as any[], dataset: {}, style: {}, listeners: {} as Record<string, Function>, attributes: {} as Record<string,string>, setAttribute(name: string,value: string) {this.attributes[name]=value}, querySelectorAll: () => [], addEventListener(event: string, callback: Function) { this.listeners[event] = callback; }, replaceChildren(...children: any[]) { this.children = children; }, append(...children: any[]) { this.children.push(...children); }, click() {}, focus() {} });
   const el = (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
   const pending: { resolve: (value: any) => void; url: string; headers?: HeadersInit }[] = [];
-  const context = createContext({ document: { getElementById: el, createElement: node }, fetch: (url: string, init?: RequestInit) => new Promise(resolve => pending.push({ resolve, url, headers: init?.headers })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
+  const context = createContext({ Option: class { constructor(public text: string, public value: string) {} }, document: { getElementById: el, createElement: node }, fetch: (url: string, init?: RequestInit) => new Promise(resolve => pending.push({ resolve, url, headers: init?.headers })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
   runInContext(await dashboardResponse("/dashboard-script")!.text(), context);
   return { el, context, pending, blobs };
 }
@@ -254,4 +254,41 @@ it("attaches the connected application key to same-origin operator commands, sig
     Authorization: "Bearer application-credential", "X-M365-Operator": "m365_admin_test",
   } });
   pending[3].resolve({ ok: true });
+});
+
+
+it("identifies the connected key and links to operator sign-in from an empty application view", async () => {
+  const { el, pending } = await dashboard();
+  pending[0].resolve({ok:true,json:async()=>({
+    scope:"application",applicationLabel:"Fixture app",instance:{id:"fixture"},models:[],
+    sources:{summary:{applicationRequests:0,chats:0,failed:0,cancelled:0},recent:[],history:{total:0,offset:0,limit:20}},
+  })});
+  await new Promise(resolve => setImmediate(resolve));
+  expect(el("message").textContent).toContain("Fixture app");
+  expect(el("scope-actions").hidden).toBe(false);
+  el("scope-operator").listeners.click();
+  expect(el("panel-settings").hidden).toBe(false);
+});
+
+it("loads model usage when entering Models through a direct section link", async () => {
+  const { context, pending } = await dashboard();
+  runInContext("selectTab('models')",context);
+  expect(pending.some(request => request.url.startsWith("/v1/proxy/model-info?"))).toBe(true);
+});
+
+
+it("shows all-account request data and the account picker without unlocking controls", async () => {
+  const { el, pending } = await dashboard();
+  pending[0].resolve({ok:true,json:async()=>({
+    scope:"viewer",ready:true,instance:{id:"fixture"},accounts:[{id:"original",label:"Original account"}],
+    models:["gpt-6.1-sol"],live:[],
+    sources:{summary:{applicationRequests:4,chats:4,total:4,selfChecks:0,failed:0,cancelled:0,systems:1,responseBytes:0,averageDurationMs:null},
+      recent:[],history:{total:4,offset:0,limit:20},systems:[],labels:{},modelActivity:[],keyActivity:[]},
+  })});
+  await new Promise(resolve => setImmediate(resolve));
+  expect(el("message").textContent).toContain("All accounts");
+  expect(el("chat-count").textContent).toBe("4 saved chat requests");
+  expect(el("model-account-label").hidden).toBe(false);
+  expect(el("model-account").children.map(option => option.value)).toContain("original");
+  expect(el("request-export").disabled).toBe(true);
 });

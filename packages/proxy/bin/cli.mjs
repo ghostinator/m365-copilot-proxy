@@ -34,14 +34,17 @@ function settings() {
   if (config.metricsEnabled !== undefined && typeof config.metricsEnabled !== "boolean") throw new Error("server.json metricsEnabled must be a boolean");
   if (process.env.M365_METRICS === undefined && config.metricsEnabled === true) process.env.M365_METRICS = "1";
   if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || !config.allowedOrigins.every(v => typeof v === "string" && /^https?:\/\//.test(v)))) throw new Error("server.json allowedOrigins must be an array of HTTP(S) origins");
-  if (config.dashboardReadIps !== undefined) {
-    if (!Array.isArray(config.dashboardReadIps) || !config.dashboardReadIps.every(address => typeof address === "string" && isIP(address) && !address.includes("%"))) {
-      throw new Error("server.json dashboardReadIps must be an array of exact IP addresses");
+  for (const [field, variable] of [["dashboardReadIps", "M365_DASHBOARD_READ_IPS_FROM_CONFIG"],
+    ["dashboardFullReadIps", "M365_DASHBOARD_FULL_READ_IPS_FROM_CONFIG"]]) {
+    const addresses = config[field];
+    if (addresses === undefined) {
+      delete process.env[variable];
+    } else {
+      if (!Array.isArray(addresses) || !addresses.every(address => typeof address === "string" && isIP(address) && !address.includes("%"))) {
+        throw new Error("server.json " + field + " must be an array of exact IP addresses");
+      }
+      process.env[variable] = addresses.join(",");
     }
-    // A detached restart inherits the environment but must read the current file.
-    process.env.M365_DASHBOARD_READ_IPS_FROM_CONFIG = config.dashboardReadIps.join(",");
-  } else {
-    delete process.env.M365_DASHBOARD_READ_IPS_FROM_CONFIG;
   }
   if (config.apiKey && !process.env.M365_API_KEY) process.env.M365_API_KEY = config.apiKey;
   if (config.allowedOrigins && !process.env.M365_ALLOWED_ORIGINS) process.env.M365_ALLOWED_ORIGINS = config.allowedOrigins.join(",");

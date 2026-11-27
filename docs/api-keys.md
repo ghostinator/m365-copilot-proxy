@@ -136,3 +136,16 @@ and administrative commands require operator access. Dashboard IP allowlist
 entries still require an application key for actions. Full-history continuations
 from before migration can resume on the original account while the migrated key
 remains exclusively pinned there. Granting that key access to another account permanently ends the migration exception.
+
+
+### All-account dashboard access for trusted peers
+
+In gateway mode, use `dashboardFullReadIps` in the private `server.json` to grant
+specific socket peer IPs read-only access to account and application activity,
+saved request metadata, the model catalog and per-account usage. The existing
+`dashboardReadIps` setting continues to give aggregate totals in gateway mode.
+The lists accept exact addresses and ignore forwarded headers. Connecting a
+valid application key from a full-read peer keeps the all-account view.
+Dashboard changes from those peers require a valid application key and operator
+sign-in where applicable. Model requests still require an application key.
+Restart after editing either list.

@@ -15,7 +15,26 @@ import { modelCheckState } from "./model-checks.js";
 export function operatorStatus(pool: SessionPool, activity: HttpActivity = httpActivity, query: Partial<ActivityQuery> = {}, gateway?: AccountGateway, scope?: DashboardScope) {
   if (gateway && scope?.role !== "operator") {
     if (!scope) throw new Error("Dashboard credentials required.");
-    return { scope: scope.role, instance: { id: activity.instance.id }, models: scope.role === "application" ? gateway.availableModels(scope.keyId) : [],
+    const instance = { id: activity.instance.id };
+    if (scope.role === "viewer") {
+      const accounts = gateway.routingSnapshot().policy.accounts.map(({ id, label }) => ({ id, label }));
+      const names = new Map(accounts.map(account => [account.id, account.label]));
+      const labelFor = (id?: string | null) => id ? names.get(id) ?? id : "Legacy / unassigned";
+      const saved = activity.sources.snapshot(query);
+      const { summary, history, from, recent, keyActivity, systems, labels, modelActivity, error } = saved;
+      const reliability = "reliability" in saved ? saved.reliability : undefined;
+      const performance = "performance" in saved ? saved.performance : undefined;
+      return { scope: scope.role, instance, accounts, models: getAvailableModels(), ready: gateway.aggregateReady(),
+        live: activity.snapshot().live.map(({ diagnostic, accountId, ...row }) => ({
+          ...row, ...(accountId ? { accountLabel: labelFor(accountId) } : {}),
+        })),
+        sources: { summary, history, from, keyActivity, systems, labels, modelActivity, reliability, performance, error,
+          recent: recent.map(({ diagnostic, accountId, ...row }) => ({ ...row, accountLabel: labelFor(accountId) })),
+        },
+      };
+    }
+    return { scope: scope.role, instance, ...(scope.role === "application" ? { applicationLabel: scope.label } : {}),
+      models: scope.role === "application" ? gateway.availableModels(scope.keyId) : [],
       sources: accountDashboardSources(activity, query, scope) };
   }
   const labels = gateway ? new Map(gateway.routingSnapshot().policy.accounts.map(account => [account.id, account.label])) : undefined;

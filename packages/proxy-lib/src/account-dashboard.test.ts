@@ -27,7 +27,7 @@ describe("account gateway dashboard reads", () => {
         trace.applicationKey(key);
         trace(200);
       }
-      const scope: DashboardScope = { role: "application", keyId: a.id };
+      const scope: DashboardScope = { role: "application", keyId: a.id, label: a.label };
       const own = accountDashboardSources(activity, { requestKey: b.id }, scope);
       expect(own.history.total).toBe(1);
       expect(own.recent[0].apiKeyLabel).toBe(a.label);
@@ -90,6 +90,8 @@ function gatewayFixture() {
 it("keeps operator, two applications, and allowlisted aggregate views isolated", async () => {
   const f = gatewayFixture();
   vi.stubEnv("M365_DASHBOARD_READ_IPS", "192.0.2.10");
+  const empty = await (await f.get("/v1/proxy/status", f.auth(f.first))).json();
+  expect(empty).toMatchObject({ scope: "application", applicationLabel: "First fixture app", sources: { recent: [] } });
   for (const key of [f.first, f.second]) { const response = await f.get("/v1/models", f.auth(key)); expect(response.status).toBe(200); await response.json(); }
   const operator = await (await f.get("/v1/proxy/status", { "x-m365-operator": f.signed["x-m365-operator"], "sec-fetch-site": "same-origin" })).json();
   expect(operator.scope).toBe("operator");
@@ -122,6 +124,29 @@ it("keeps operator, two applications, and allowlisted aggregate views isolated",
   expect(check.status).toBe(409);
   expect((await check.json()).error.type).toBe("model_check_unavailable");
   expect(f.workers.run).toHaveBeenCalledTimes(0);
+});
+
+it("allows trusted dashboard peers to read all accounts without authorizing changes", async () => {
+  const f = gatewayFixture();
+  const peer = "192.0.2.10";
+  vi.stubEnv("M365_DASHBOARD_FULL_READ_IPS", peer);
+  for (const key of [f.first, f.second]) await (await f.get("/v1/models", f.auth(key))).json();
+  const path = "/v1/proxy/status";
+  const response = await f.get(path, {}, peer);
+  expect(response.status).toBe(200);
+  const viewer = await response.json();
+  expect(viewer).toMatchObject({ scope: "viewer", accounts: [{ id:"alpha", label:"Private Alpha" }, { id:"beta", label:"Private Beta" }] });
+  expect(viewer.sources.recent.map((row: { apiKeyLabel: string }) => row.apiKeyLabel)).toEqual(expect.arrayContaining(["First fixture app","Second fixture app"]));
+  expect(JSON.stringify(viewer)).not.toMatch(/identityRef|diagnostic|apiKeys|notifications|backup|password/);
+  expect((await (await f.get(path, f.auth(f.first), peer)).json()).scope).toBe("viewer");
+  expect((await f.get(path, {Authorization:"Bearer bogus"}, peer)).status).toBe(401);
+  expect((await f.get(path, {"x-forwarded-for":peer}, "192.0.2.11")).status).toBe(401);
+  expect((await f.get("/v1/models", {}, peer)).status).toBe(401);
+  expect((await f.get("/v1/proxy/metrics", {}, peer)).status).toBe(401);
+  expect((await f.get("/v1/proxy/model-info?account=alpha&range=archive", {}, peer)).status).toBe(200);
+  expect((await f.post("/v1/proxy/operator", {action:"unlock"}, f.signed, peer)).status).toBe(401);
+  expect((await f.post("/v1/proxy/operator", {action:"unlock"}, { ...f.auth(f.first), origin:"http://localhost" }, peer)).status).toBe(403);
+  expect((await (await f.get(path, f.signed, peer)).json()).scope).toBe("operator");
 });
 
 it("requires an application key alongside the operator grant for an allowlisted peer", async () => {

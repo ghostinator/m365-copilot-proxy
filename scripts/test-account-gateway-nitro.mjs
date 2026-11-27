@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ try {
   await new Promise(resolve => server.once("listening", resolve));
   const { port } = server.address();
   await new Promise(resolve => server.close(resolve));
-  writeFileSync(join(data, "server.json"), JSON.stringify({ host: "127.0.0.1", port, accountGateway: true, apiKey: "fixture-gateway-key" }));
+  writeFileSync(join(data, "server.json"), JSON.stringify({ host: "127.0.0.1", port, accountGateway: true, dashboardFullReadIps: ["127.0.0.2"], apiKey: "fixture-gateway-key" }));
   writeFileSync(join(account, "identity.json"), JSON.stringify({ version: 1, accountKey: "1".repeat(64) }));
   const model = "fixture-imported";
   writeFileSync(join(data, "model-routes.json"), JSON.stringify({ version: 1, routes: [{ id: model, scenario: "included", tone: "Gpt_5_5_Reasoning" }] }));
@@ -66,7 +67,7 @@ try {
   child.stderr.on("data", bytes => { output += bytes.toString(); });
   const base = "http://127.0.0.1:" + port;
   let ready = false;
-  for (let attempt = 0; attempt < 100 && child.exitCode === null; attempt++) {
+  for (let attempt = 0; attempt < 250 && child.exitCode === null; attempt++) {
     try {
       const response = await fetch(base + "/health/ready");
       ready = response.status === 200;
@@ -99,6 +100,23 @@ try {
   assert.equal((await responses.json()).object, "response");
   const otherHeaders = { Authorization: "Bearer " + other.token };
   assert.equal((await (await fetch(base + "/v1/models", { headers: otherHeaders })).json()).data[0].id, model);
+  const fromTrustedSocket = (path, options = {}) => new Promise((resolve, reject) => {
+    const request = httpRequest(base + path, { localAddress: "127.0.0.2", ...options }, response => {
+      let body = "";
+      response.setEncoding("utf8").on("data", chunk => { body += chunk; });
+      response.on("end", () => resolve({ status: response.statusCode, body: JSON.parse(body) }));
+      response.on("error", reject);
+    });
+    request.on("error", reject).end();
+  });
+  const sharedRead = await fromTrustedSocket("/v1/proxy/status");
+  assert.equal(sharedRead.status, 200);
+  assert.equal(sharedRead.body.scope, "viewer");
+  assert.equal(sharedRead.body.sources.recent.filter(row => row.accountLabel === "Local").length, 3);
+  assert.equal(sharedRead.body.sources.recent.some(row => row.apiKeyId === other.id), true);
+  assert.equal((await fromTrustedSocket("/v1/proxy/model-info?account=fixture")).body.usage.models[0].requests, 3);
+  assert.equal((await fromTrustedSocket("/v1/proxy/operator", { method: "POST" })).status, 401);
+  assert.equal((await fetch(base + "/v1/proxy/status", { headers: { "X-Forwarded-For": "127.0.0.2" } })).status, 401);
   const scoped = await (await fetch(base + "/v1/proxy/status", { headers })).json();
   assert.equal(scoped.scope, "application");
   assert.equal(scoped.sources.recent.every(row => row.apiKeyId === "legacy" && !("accountId" in row)), true);

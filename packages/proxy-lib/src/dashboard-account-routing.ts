@@ -9,13 +9,14 @@ import { gatewayObservationKey } from "./usage-observations.js";
 
 export type DashboardScope =
   | { role: "operator" }
-  | { role: "application"; keyId: string }
+  | { role: "application"; keyId: string; label: string }
+  | { role: "viewer" }
   | { role: "aggregate" };
 
 const KEY_READS = new Set(["/v1/proxy/status", "/v1/proxy/model-info"]);
 const OPERATOR_READS = new Set([...KEY_READS, "/v1/proxy/metrics", "/v1/proxy/checks", "/v1/proxy/storage-history"]);
 
-export function gatewayDashboardScope(req: Request, gateway: AccountGateway, allowlisted = false): DashboardScope | Response {
+export function gatewayDashboardScope(req: Request, gateway: AccountGateway, peerScope?: "viewer" | "aggregate"): DashboardScope | Response {
   const url = new URL(req.url);
   const origin = req.headers.get("origin");
   const read = req.method === "GET" && OPERATOR_READS.has(url.pathname);
@@ -36,12 +37,14 @@ export function gatewayDashboardScope(req: Request, gateway: AccountGateway, all
   const access = gateway.authorize(req.headers);
   if (access instanceof Response) {
     const anonymous = !req.headers.has("authorization") && !req.headers.has("x-api-key") && !req.headers.has("x-m365-operator");
-    if (access.status === 401 && allowlisted && anonymous && req.method === "GET" && KEY_READS.has(url.pathname)) {
-      return { role: "aggregate" };
+    if (access.status === 401 && peerScope && anonymous && req.method === "GET" && KEY_READS.has(url.pathname)) {
+      return { role: peerScope };
     }
     return access;
   }
-  if (req.method === "GET" && KEY_READS.has(url.pathname)) return { role: "application", keyId: access.id };
+  if (req.method === "GET" && KEY_READS.has(url.pathname)) {
+    return peerScope === "viewer" ? { role: "viewer" } : { role: "application", keyId: access.id, label: access.label };
+  }
   return Response.json({ error: { type: "permission_error", message: "This endpoint requires same-origin operator access." } }, { status: 403, headers: { "Cache-Control": "no-store" } });
 }
 

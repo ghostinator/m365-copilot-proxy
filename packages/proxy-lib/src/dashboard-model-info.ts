@@ -136,7 +136,7 @@ async function loadModelInfo(showDetails = false) {
   for (const button of ['refresh-model-usage','get-model-info']) el(button).disabled = true;
   status.textContent = 'Loading…';
   try {
-    const response = await fetch('/v1/proxy/model-info?' + new URLSearchParams({range,...(operatorToken&&el('model-account').value?{account:el('model-account').value}:{})}), {
+    const response = await fetch('/v1/proxy/model-info?' + new URLSearchParams({range,...(!el('model-account-label').hidden&&el('model-account').value?{account:el('model-account').value}:{})}), {
       headers: dashboardReadHeaders(), cache: 'no-store', signal: AbortSignal.timeout(8000)
     });
     if (response.status===403&&dashboardGateway&&operatorToken){lockOperator('Operator access expired. Sign in again.');return}
@@ -160,5 +160,4 @@ el('get-model-info').addEventListener('click', () => loadModelInfo(true));
 el('model-account').addEventListener('change',()=>{el('model-info-details').replaceChildren();void loadModelInfo(true)});
 el('model-usage-range').addEventListener('change', () => loadModelInfo());
 el('model-info-selection').addEventListener('change', () => el('model-info-details').replaceChildren());
-el('tab-models').addEventListener('click', () => loadModelInfo());
 `;

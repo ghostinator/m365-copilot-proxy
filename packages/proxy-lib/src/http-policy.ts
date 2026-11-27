@@ -52,30 +52,36 @@ function canonicalAddress(address: string): string | undefined {
   return new URL(`http://[${ipv6}]`).hostname;
 }
 
-function dashboardReadIps(): string[] {
-  const value = (process.env.M365_DASHBOARD_READ_IPS ?? process.env.M365_DASHBOARD_READ_IPS_FROM_CONFIG)?.trim();
+function dashboardReadIps(name = "M365_DASHBOARD_READ_IPS"): string[] {
+  const value = (process.env[name] ?? process.env[name + "_FROM_CONFIG"])?.trim();
   if (!value) return [];
   return value.split(",").map(address => {
     const canonical = canonicalAddress(address.trim());
-    if (!canonical) throw new Error("M365_DASHBOARD_READ_IPS must be a comma-separated list of exact IP addresses.");
+    if (!canonical) throw new Error(name + " must be a comma-separated list of exact IP addresses.");
     return canonical;
   });
 }
 
+export function dashboardPeerScope(remoteAddress?: string): "viewer" | "aggregate" | undefined {
+  const full = dashboardReadIps("M365_DASHBOARD_FULL_READ_IPS");
+  const aggregate = dashboardReadIps();
+  const peer = remoteAddress && (full.length || aggregate.length) ? canonicalAddress(remoteAddress) : undefined;
+  if (peer && full.includes(peer)) return "viewer";
+  if (peer && aggregate.includes(peer)) return "aggregate";
+}
 export function dashboardReadAllowed(remoteAddress?: string): boolean {
-  const allowedIps = dashboardReadIps();
-  const peer = remoteAddress && allowedIps.length ? canonicalAddress(remoteAddress) : undefined;
-  return peer !== undefined && allowedIps.includes(peer);
+  return !!dashboardPeerScope(remoteAddress);
 }
 
 export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remoteAddress?: string, gateway: AccountGateway | undefined = accountGateway()): Response | null {
   const { hostname, pathname } = new URL(req.url);
-  let allowlisted: boolean;
+  let peerScope: ReturnType<typeof dashboardPeerScope>;
   try {
-    allowlisted = dashboardReadAllowed(remoteAddress);
+    peerScope = dashboardPeerScope(remoteAddress);
   } catch {
     return Response.json({ error: { type: "configuration_error", message: "Dashboard IP allowlist configuration is invalid" } }, { status: 503 });
   }
+  const allowlisted = !!peerScope;
   const dashboardRead = allowlisted && req.method === "GET" && DASHBOARD_READ_PATHS.has(pathname);
   if (!hostAllowed(hostname)) {
     let keyless = false;
@@ -93,7 +99,7 @@ export function requestGate(req: Request, keys: ApiKeyStore = proxyApiKeys, remo
   }
   if (gateway && pathname !== OPERATOR_PATH) {
     if (pathname.startsWith("/v1/proxy/")) {
-      const scope = gatewayDashboardScope(req, gateway, allowlisted);
+      const scope = gatewayDashboardScope(req, gateway, peerScope);
       return scope instanceof Response ? scope : null;
     }
     const access = gateway.authorize(req.headers);
@@ -118,7 +124,7 @@ export function callerIdentity(headers: Headers): string {
 }
 
 export function validateBind(host: string, keys: ApiKeyStore = proxyApiKeys, gateway = !!accountGateway()): void {
-  dashboardReadIps();
+  dashboardPeerScope();
   if (!host || /[\s/'";]/.test(host)) throw new Error("Invalid bind host");
   if (!isLoopbackHost(host) && !gateway && !keys.status().required && process.env.M365_ALLOW_KEYLESS_BIND !== "1")
     throw new Error(`Refusing to listen on ${host} without an API key: anyone who can reach it would spend your Copilot licence. Set M365_API_KEY (or require an application key), or set M365_ALLOW_KEYLESS_BIND=1 to accept the risk.`);

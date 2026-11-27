@@ -1,5 +1,5 @@
 /** Share the exact origin and API-key policy used by the embeddable app. */
-import { accountGateway, gatewayDashboardScope, dashboardReadAllowed, corsHeaders, requestGate, httpActivity, proxyApiKeys, drainingResponse, clientErrorForRequest, normalizeCompletionUrl } from "@m365-copilot/proxy-lib";
+import { accountGateway, gatewayDashboardScope, dashboardPeerScope, corsHeaders, requestGate, httpActivity, proxyApiKeys, drainingResponse, clientErrorForRequest, normalizeCompletionUrl } from "@m365-copilot/proxy-lib";
 
 export default defineEventHandler(async (event) => {
   const remoteAddress = event.node.req.socket.remoteAddress;
@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
   const gate = requestGate(request, proxyApiKeys, remoteAddress) ?? drainingResponse(request);
   if (!gate && pathname !== "/v1/proxy/operator" && !pathname.startsWith("/v1/proxy/download/")) {
     if (gateway && pathname.startsWith("/v1/proxy/")) {
-      const scope = gatewayDashboardScope(request, gateway, dashboardReadAllowed(remoteAddress));
+      const scope = gatewayDashboardScope(request, gateway, dashboardPeerScope(remoteAddress));
       if (scope instanceof Response) return scope;
       event.context.dashboardScope = scope;
       return;

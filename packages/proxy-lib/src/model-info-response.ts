@@ -12,12 +12,13 @@ export function modelInfoResponse(req: Request, activity: HttpActivity, gateway?
   const range = params.get("range") ?? "24h";
   const account = params.get("account");
   const headers = { "Cache-Control": "no-store" };
-  if (gateway && scope?.role !== "operator" && (account !== null || range === "archive")) {
-    return Response.json({ error: { type: "permission_error", message: "Account and archived model usage require operator access." } }, { status: 403, headers });
+  const accountView = scope?.role === "operator" || scope?.role === "viewer";
+  if (gateway && !accountView && (account !== null || range === "archive")) {
+    return Response.json({ error: { type: "permission_error", message: "Account and archived model usage require all-account dashboard access." } }, { status: 403, headers });
   }
   try {
     if (params.size > Number(params.has("range")) + Number(params.has("account"))) throw new RangeError();
-    if (account !== null && (!gateway || scope?.role !== "operator" || (account !== "~legacy" && !accountIdSchema.safeParse(account).success))) throw new RangeError();
+    if (account !== null && (!gateway || !accountView || (account !== "~legacy" && !accountIdSchema.safeParse(account).success))) throw new RangeError();
     modelUsageBounds(range, Date.now());
   } catch {
     return Response.json({ error: { type: "invalid_model_usage_range", message: "Choose 5m, 10m, 15m, 30m, 45m, 1–99h, 1–99d, archive or all." } }, { status: 400, headers });
@@ -36,7 +37,7 @@ export function modelInfoResponse(req: Request, activity: HttpActivity, gateway?
     const catalog = ids.map(id => {
       const budget = meteredBudgetOf(id);
       return { id, tone: getToneForModel(id), ...getScenarioForModel(id), ...modelCapabilities(id),
-        toolAgent: requestUsesAgent(id, true), ...(gateway && scope?.role !== "operator" ? {} : { budget, allowance: budget ? observed?.budgets[budget] ?? null : null,
+        toolAgent: requestUsesAgent(id, true), ...(gateway && !accountView ? {} : { budget, allowance: budget ? observed?.budgets[budget] ?? null : null,
           allowanceIncreases: budget ? observed?.increases?.[budget] ?? null : null,
           ...(gateway && account !== null && account !== "~legacy" ? { exhausted: exhaustion !== undefined && Object.hasOwn(exhaustion, id), exhaustedUntil: exhaustion?.[id] ?? null } : {}),
         }) };

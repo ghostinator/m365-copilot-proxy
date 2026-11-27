@@ -43,8 +43,8 @@ export { dashboardResponse, operatorStatus } from "./dashboard.js";
 export { setupPiClient, piProvider } from "./client-setup.js";
 export { setupOpenClawClient } from "./client-setup.js";
 export { generateOpenClawConfig, type OpenClawConfig, type OpenClawModelConfig, type OpenClawProviderConfig } from "./openclaw-config.js";
-import { dashboardReadAllowed, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate } from "./http-policy.js";
-export { callerIdentity, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate, dashboardReadAllowed, validateBind } from "./http-policy.js";
+import { dashboardPeerScope, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate } from "./http-policy.js";
+export { callerIdentity, corsHeaders, modelCapabilities, readJsonBody, readinessResponse, requestGate, dashboardPeerScope, dashboardReadAllowed, validateBind } from "./http-policy.js";
 
 export { SessionPool, handleChatCompletion } from "./handler.js";
 export { ChatCompletionRequest, ChatMessage, ToolCall, ToolDefinition } from "./schemas.js";
@@ -149,7 +149,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}, gateway = ac
     const draining = drainingResponse(req); if (draining) return withCors(await clientErrorForRequest(req, draining), req);
     let scope: DashboardScope | undefined;
     if (gateway && pathname.startsWith("/v1/proxy/")) {
-      const access = gatewayDashboardScope(req, gateway, dashboardReadAllowed(remoteAddress));
+      const access = gatewayDashboardScope(req, gateway, dashboardPeerScope(remoteAddress));
       if (access instanceof Response) return withCors(access, req);
       scope = access;
     }
