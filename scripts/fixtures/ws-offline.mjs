@@ -11,6 +11,10 @@ export default class OfflineWebSocket extends EventEmitter {
       const params = new URL(url).searchParams;
       appendFileSync(process.env.M365_TEST_ROUTE_TRACE, JSON.stringify({
         conversation: params.get("ConversationId"), scenario: params.get("scenario"),
+        ...(process.env.M365_TEST_MIGRATION === "1" ? {
+          user: JSON.parse(Buffer.from(params.get("access_token").split(".")[1], "base64url")).oid,
+          pid: process.pid,
+        } : {}),
       }) + "\n");
     }
     this.number = ++made;

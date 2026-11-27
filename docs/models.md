@@ -270,3 +270,17 @@ block that acts before it has seen any output; in pi every edit still came after
 went 10/10 on the bench with `relay`; it hasn't been benched with `relay_batch` yet. Opus 4.8, which
 replaced Opus 4.5, went 30/30 with it at 2.5 turns per task.
 Override with `M365_FRAMING_VARIANT` as usual. Details: [hypotheses §24, §36](hypotheses.md).
+
+## Account gateway model routes
+
+Migration keeps the registry and existing model IDs. Each active application's
+profile default carries into its routing rule. An explicit model still takes
+precedence and must be permitted by the key and the model's account rule.
+`/v1/models` lists that intersection independently of transient worker health.
+A conversation stays assigned to its original worker, including retries.
+Unavailable and exhausted routes return their own errors without switching
+accounts after dispatch.
+
+The operator dashboard reports saved account usage and observed quota. Account
+gateway mode supports registry preview and requires a restart for registry
+updates. Active dashboard model checks are unavailable in this mode.

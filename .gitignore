@@ -86,3 +86,12 @@ storage-history.sqlite*
 
 client-profiles.json*
 /updates/
+
+# Account gateway private runtime state
+/accounts/
+/account-routing.json*
+/account-affinity.sqlite*
+/account-migration-backup/
+/account-migration.lock
+/.account-migration-*/
+packages/proxy/windows-service.md

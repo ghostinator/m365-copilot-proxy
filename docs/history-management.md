@@ -181,3 +181,21 @@ also kept indefinitely unless `M365_REQUEST_RETENTION_DAYS` is set. It removes
 per-request rows older than that many days and preserves hourly and lifetime totals.
 Monitor disk usage and copy verified snapshots and their manifests to trusted
 off-host storage as needed.
+
+## Cutover and rollback coverage
+
+Account migration leaves the v5 activity database in place and creates a
+verified SQLite history backup if the database exists. The separate private
+`account-migration-backup` contains a checksum manifest, any saved server
+configuration, the original Microsoft cache, application-key records, client
+profiles and model routes. Protect that directory as credential-bearing data.
+The manifest refers to the verified history archive by ID. Retain both through
+the rollback window.
+
+History archives and dashboard exports cover activity data. The original
+browser profile and login secrets stay in their existing private state. The
+gateway's private workers receive an MSAL cache and identity binding per
+account. Gateway conversations gain a local serving-account attribute while
+previous rows remain **Legacy / unassigned** and v5 archives remain readable.
+Migration rollback changes the mode after verification and retains later
+history, keys, worker state, and routing records.

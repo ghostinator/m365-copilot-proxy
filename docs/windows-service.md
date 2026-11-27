@@ -24,3 +24,74 @@ On a startup authentication failure the proxy writes `<data dir>\needs-login` an
 
 ## Exposure
 Listening on a Tailscale or LAN address requires an API key (`M365_API_KEY` or a required application key); the server refuses to start otherwise unless `M365_ALLOW_KEYLESS_BIND=1` is set. When keyless, requests with an unrecognised `Host` name get HTTP 421; add MagicDNS names to `M365_ALLOWED_HOSTS`. See [security.md](security.md).
+
+## Opt in to account routing
+
+Schedule a maintenance window and start with the existing Microsoft account only.
+Use the installed launcher and the same data directory, bind address, API key
+environment and Windows identity as the service. The usual NSSM install runs as
+your own account or as LocalSystem. Run the migration with the data owner or
+LocalSystem so the private worker and backup directories remain accessible to
+the service. Keep the previous installed release available. Clear
+`M365_ACCOUNT_GATEWAY` in both the shell and service environment. Migration uses
+`msal-cache.json` in the data directory. It requires exactly one unambiguous
+cached tenant/object identity with a usable local token entry and at least one
+application key. For a keyless installation, create a key and switch clients to
+it before scheduling the cutover.
+
+1. Set `$env:M365_DATA_DIR` to the service's data directory. Run
+   `m365-proxy accounts migrate --preview`. Check the address, existing key IDs,
+   and the proposed `original` account and client default models. Preview reads
+   the cache locally and makes no authentication request.
+2. Pause traffic and let active requests finish. Set `$service` to your NSSM
+   service name. Create the watchdog pause file, then stop and wait for the
+   supervised process. Keep the pause file in place through readiness or
+   rollback. For a sign-in scheduled task use `m365-proxy service stop` instead
+   of the NSSM service commands.
+
+   ```powershell
+   $service = 'M365CopilotProxy'
+   $pause = Join-Path $env:M365_DATA_DIR 'watchdog.pause'
+   $instance = Join-Path $env:M365_DATA_DIR 'instance.json'
+   New-Item -ItemType File -Force -Path $pause | Out-Null
+   if (Test-Path -LiteralPath $instance) {
+       $proxyPid = (Get-Content -LiteralPath $instance -Raw | ConvertFrom-Json).pid
+       m365-proxy stop
+       if ($LASTEXITCODE -ne 0) { throw 'Graceful proxy stop failed. Inspect the instance before continuing.' }
+       Wait-Process -Id $proxyPid -Timeout 30 -ErrorAction SilentlyContinue
+       if (Get-Process -Id $proxyPid -ErrorAction SilentlyContinue) { throw 'Proxy process is still present.' }
+   }
+   if ((Get-Service -Name $service).Status -ne 'Stopped') { Stop-Service -Name $service -ErrorAction Stop }
+   (Get-Service -Name $service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+   if (Test-Path -LiteralPath $instance) { throw 'Proxy instance is still recorded. Inspect it before continuing.' }
+   ```
+
+3. Run `m365-proxy accounts migrate --apply`. The command refuses an existing
+   instance record or a busy listener. It verifies a private rollback snapshot,
+   copies the original MSAL cache into the private worker directory, pins
+   existing application keys to that worker and enables gateway mode in
+   `server.json`. Keep other host maintenance commands paused until apply
+   finishes.
+4. Run `Start-Service -Name $service` and poll `/health/ready` at the existing
+   service address. The response must return HTTP 200 and `status: ready`.
+   With only the original worker configured, this verifies its silent sign-in.
+   Audit an existing application's model listing and authorized request before
+   reopening traffic. Remove the pause file only after those checks pass.
+5. Enroll a second Microsoft account in a separate maintenance window, with
+   the service stopped, using `m365-proxy accounts enroll <id>`. Restart,
+   unlock the dashboard and configure an explicit test key and model route
+   under **Settings → Account routing**. Verify that account's readiness and
+   usage before assigning more applications.
+
+### Roll back failed readiness
+
+Keep the watchdog paused. Repeat the graceful stop and SCM wait from step 2.
+Run `m365-proxy accounts migrate --rollback` using the migration-capable
+launcher. It verifies the snapshot and restores the saved mode in
+`server.json` while preserving current activity and application state. Start
+the service on the previous release if necessary. Wait for `/health/ready` and
+verify the original key at the same URL before removing `watchdog.pause`.
+The command keeps the snapshot, worker state and routing policy for inspection.
+A subsequent apply refuses existing migration artifacts. If apply was interrupted
+and left `account-migration.lock`, confirm the migration process and service are
+stopped before recovering the lock on the host.

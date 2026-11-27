@@ -207,3 +207,26 @@ added to Prometheus.
 Screenshot placeholder: capture Settings → Per-model alerts with a synthetic model
 row and thresholds, then Errors → Alert center showing two independently scoped
 model incidents. Use fixture data; do not trigger live failures just for screenshots.
+
+## Account routing in opt-in gateway mode
+
+Follow the [supervised rollout and rollback](windows-service.md#opt-in-to-account-routing)
+before adding a second account. Enroll Microsoft accounts on the host with
+`m365-proxy accounts enroll <id>` while the proxy is stopped. Unlock **Settings →
+Operator access**, then open **Settings → Account routing**. Enable an enrolled
+account and set its local label. For each application key, choose its models,
+default model and ordered eligible accounts. Set each model's eligible accounts.
+Preview the routing policy before applying it. A newer policy revision, a restart
+or a changed proposal requires another preview.
+
+In **Models**, use **Serving account** to inspect saved requests, upstream
+attempts and observed allowance by account. **Legacy / unassigned** includes
+history recorded before attribution. Readiness reports aggregate service health.
+Check the particular account in **Account routing** before assigning a key to it.
+
+Application credentials see scoped status and model usage for their own key.
+An allowlisted address without a key sees redacted aggregates. Shared
+diagnostics, metrics, exports, backups, and retained recordings require operator
+access. Active model checks and arming new recordings return HTTP 409 in this
+mode. Model registry previews work while running. Applying a registry change
+requires a gateway restart.

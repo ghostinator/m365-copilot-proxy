@@ -23,6 +23,7 @@ jobs:
           node scripts/test-npm-package.mjs release-npm/*.tgz
       - run: node scripts/test-installed-runtime.mjs
       - run: node scripts/test-operator-runtime.mjs
+      - run: node scripts/test-account-gateway-runtime.mjs
       - if: runner.os == 'Windows'
         shell: powershell
         run: .\scripts\test-windows-ops.ps1
@@ -34,7 +35,10 @@ jobs:
         run: .\scripts\test-windows-service.ps1
       - run: node scripts/build-release.mjs --include-node
       - shell: bash
-        run: node scripts/verify-release.mjs "$(find release -mindepth 1 -maxdepth 1 -type d | head -1)"
+        run: |
+          release_dir="$(find release -mindepth 1 -maxdepth 1 -type d | head -1)"
+          node scripts/verify-release.mjs "$release_dir"
+          node scripts/test-account-gateway-runtime.mjs "$release_dir"
       - if: runner.os == 'Windows'
         shell: powershell
         run: |

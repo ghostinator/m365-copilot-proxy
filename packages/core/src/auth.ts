@@ -70,6 +70,10 @@ function interactiveTimeoutMs(): number {
 
 // --- MSAL cache persistence ---
 
+function newMsalApp(): msal.PublicClientApplication {
+  return new msal.PublicClientApplication({ auth: { clientId: CLIENT_ID, authority: AUTHORITY } });
+}
+
 function loadCache(app: msal.PublicClientApplication) {
   if (existsSync(CACHE_FILE)) {
     try {
@@ -86,9 +90,7 @@ let _app: msal.PublicClientApplication | null = null;
 
 function getApp(): msal.PublicClientApplication {
   if (!_app) {
-    _app = new msal.PublicClientApplication({
-      auth: { clientId: CLIENT_ID, authority: AUTHORITY },
-    });
+    _app = newMsalApp();
     loadCache(_app);
   }
   return _app;
@@ -436,6 +438,42 @@ function identityKey(tenant: unknown, object: unknown): string | null {
   return typeof tenant === "string" && tenant.length > 0 && typeof object === "string" && object.length > 0
     ? createHash("sha256").update(JSON.stringify([tenant, object])).digest("hex")
     : null;
+}
+
+/** Identify a single cached account for offline migration without acquiring a token. */
+export async function cachedMigrationAccount(source: string): Promise<string> {
+  try {
+    const cache = newMsalApp().getTokenCache();
+    cache.deserialize(source);
+    const accounts = await cache.getAllAccounts();
+    if (accounts.length !== 1) throw new Error();
+    const account = accounts[0]!;
+    const key = identityKey(account.tenantId, account.localAccountId);
+    if (!key || account.tenantProfiles && account.tenantProfiles.size > 1) throw new Error();
+
+    const raw: Record<string, Record<string, Record<string, unknown>>> = JSON.parse(source);
+    if (Object.keys(raw.Account ?? {}).length !== 1) throw new Error();
+    const refreshTokens = Object.values(raw.RefreshToken ?? {});
+    const accessTokens = Object.values(raw.AccessToken ?? {});
+    const idTokens = Object.values(raw.IdToken ?? {});
+    const isAccount = (entry: Record<string, unknown>) => entry.home_account_id === account.homeAccountId
+      && entry.environment === account.environment;
+    if (!refreshTokens.every(isAccount) || ![...accessTokens, ...idTokens].every(entry => isAccount(entry) && entry.realm === account.tenantId)) {
+      throw new Error();
+    }
+    const isCredential = (entry: Record<string, unknown>, type: string) => entry.credential_type === type
+      && typeof entry.secret === "string" && entry.secret.length > 0 && entry.client_id === CLIENT_ID;
+    const refresh = refreshTokens.some(entry => isCredential(entry, "RefreshToken"));
+    const access = accessTokens.some(entry => {
+      if (!isCredential(entry, "AccessToken") || typeof entry.target !== "string" || Number(entry.expires_on) * 1000 <= Date.now()) return false;
+      const scopes = entry.target.toLowerCase().split(" ");
+      return Number.isFinite(Number(entry.expires_on)) && SCOPES.every(scope => scopes.includes(scope.toLowerCase()));
+    });
+    if (!refresh && !access) throw new Error();
+    return key;
+  } catch {
+    throw new Error("Migration requires an unambiguous Microsoft cache with one tenant/object identity and a usable token entry. Verify legacy sign-in and retry.");
+  }
 }
 
 export class BoundAccountError extends Error {}

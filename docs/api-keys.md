@@ -119,3 +119,18 @@ behavior. In required mode, setup refuses to write an unusable keyless configura
 if no key was supplied. `client info` and `doctor` report named-key required mode
 correctly; they do not reveal any token. The token cannot be recovered from its ID
 or stored digest.
+
+## Keys in opt-in account gateway mode
+
+Gateway completions and model listing require an application key. A previously
+keyless installation needs a named key and updated clients before migration.
+Existing active named keys and a legacy configured API key retain their IDs
+and credentials. Migration pins their initial rules to the original account,
+and preserves active named-key default model presets. Model listing reflects the
+key's permitted models. Configure newly created keys under **Settings →
+Account routing** before using them for completions.
+
+An application key authorizes its own status and model usage. Shared diagnostics
+and administrative commands require operator access. Full-history continuations
+from before migration can resume on the original account while the migrated key
+remains exclusively pinned there. Granting that key access to another account permanently ends the migration exception.

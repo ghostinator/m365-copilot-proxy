@@ -5,11 +5,11 @@ import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 export function browserExecutable() { return process.env.CHROMIUM_PATH || chromium.executablePath(); }
 
-export { proxyApiKeys } from "@m365-copilot/proxy-lib";
+export { proxyApiKeys, clientProfiles } from "@m365-copilot/proxy-lib";
 
 export { operatorAccess, registerServiceController, AccountGateway, AccountRoutingStore, AffinityStore, registerAccountGateway } from "@m365-copilot/proxy-lib";
 
 export { historyBackups } from "@m365-copilot/proxy-lib";
 
-export { authenticationAccountKey, BoundAccountError, enrollAuthenticationAccount } from "@m365-copilot/core";
+export { authenticationAccountKey, cachedMigrationAccount, BoundAccountError, enrollAuthenticationAccount } from "@m365-copilot/core";
 export { AccountWorkerClient, accountDataRoot, accountModelFingerprint, accountProcessEnv, readAccountBinding, runAccountWorker, SessionPool, handleChatCompletion, withAccountEnrollment } from "@m365-copilot/proxy-lib";

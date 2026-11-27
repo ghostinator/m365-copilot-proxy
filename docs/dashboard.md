@@ -346,3 +346,11 @@ results. History backups can be downloaded after verification (0.19.0).
 
 Settings → Scheduled history backups (0.20.0) provides explicit enablement, interval
 selection, next-attempt status and paged run history. It is disabled by default.
+
+## Multi-account view
+
+When account gateway mode is enabled, operators can manage enrolled account
+routes under **Settings → Account routing** and inspect per-account usage in
+**Models → Serving account**. Historical requests without a verified account
+appear as **Legacy / unassigned**. Application-key status is scoped to the
+authenticated key. See [dashboard operations](dashboard-operations.md#account-routing-in-opt-in-gateway-mode).

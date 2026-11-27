@@ -1,3 +1,4 @@
+import { migrateAccounts, migrationLock } from "./account-migration.mjs";
 import { Updates } from "./updates.mjs";
 import { linuxService } from "./linux-service.mjs";
 import { serviceController } from "./service-host.mjs";
@@ -59,13 +60,13 @@ function run(executable, args, options = {}) {
   return result.status ?? 1;
 }
 
-function protectDataDir() {
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") chmodSync(dataDir, 0o700);
+function protectDataDir(directory = dataDir) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(directory, 0o700);
   if (process.platform === "win32") {
     const sid = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], { encoding: "utf8", windowsHide: true });
     if (sid.status !== 0 || !/^S-1-/.test(sid.stdout.trim())) throw new Error("Cannot determine the current Windows identity");
-    run("icacls.exe", [dataDir, "/inheritance:r", "/grant:r", `*${sid.stdout.trim()}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"], { stdio: "ignore" });
+    run("icacls.exe", [directory, "/inheritance:r", "/grant:r", `*${sid.stdout.trim()}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"], { stdio: "ignore" });
   }
 }
 
@@ -74,7 +75,7 @@ export async function main(args) {
   let command = args[0] || "serve";
   if (/^\d+$/.test(command)) { process.env.NITRO_PORT = process.env.PORT = command; command = "serve"; }
   if (["--help", "-h", "help"].includes(command)) {
-    console.log("m365-proxy setup [--skip-browser]\nm365-proxy login\nm365-proxy accounts enroll <id>\nm365-proxy doctor [--live]\nm365-proxy serve [port]\nm365-proxy stop\nm365-proxy operator authorize\nm365-proxy history backup|list|verify <id>|restore <id> [--apply --confirm <id>]\nm365-proxy service install|status|start|stop|disable|uninstall [Linux: render]\nm365-proxy diagnostics [output.json]\nm365-proxy update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover\nm365-proxy client setup pi|openclaw [--config path] [--base-url URL] [--api-key-env NAME] [--dry-run] [--replace]\nm365-proxy client info\nm365-proxy client profile list|set <key-id> <model>|remove <key-id>\nm365-proxy keys create <label>|list|revoke <id>|rename <id> <label>|mode optional|required\nDashboard: http://127.0.0.1:<port>/dashboard\n\nConfiguration: " + configPath);
+    console.log("m365-proxy setup [--skip-browser]\nm365-proxy login\nm365-proxy accounts enroll <id>\nm365-proxy accounts migrate --preview|--apply|--rollback\nm365-proxy doctor [--live]\nm365-proxy serve [port]\nm365-proxy stop\nm365-proxy operator authorize\nm365-proxy history backup|list|verify <id>|restore <id> [--apply --confirm <id>]\nm365-proxy service install|status|start|stop|disable|uninstall [Linux: render]\nm365-proxy diagnostics [output.json]\nm365-proxy update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover\nm365-proxy client setup pi|openclaw [--config path] [--base-url URL] [--api-key-env NAME] [--dry-run] [--replace]\nm365-proxy client info\nm365-proxy client profile list|set <key-id> <model>|remove <key-id>\nm365-proxy keys create <label>|list|revoke <id>|rename <id> <label>|mode optional|required\nDashboard: http://127.0.0.1:<port>/dashboard\n\nConfiguration: " + configPath);
     return;
   }
   if (command === "service") {
@@ -98,6 +99,16 @@ export async function main(args) {
     throw new Error("Proxy did not acknowledge shutdown; use service stop to verify and stop a supervised process");
   }
   if (command === "accounts") {
+    if (args[1] === "migrate" && args.length === 3) {
+      if (process.env.M365_ACCOUNT_GATEWAY !== undefined) throw new Error("Unset M365_ACCOUNT_GATEWAY in the CLI and service environment before migration.");
+      if (args[2] !== "--rollback" && process.env.M365_CACHE_FILE) throw new Error("Migration requires the MSAL cache in the data directory. Clear M365_CACHE_FILE after verifying the legacy cache location.");
+      if (!existsSync(dataDir)) throw new Error("The legacy data directory does not exist.");
+      const config = settings();
+      const runtime = await import(runtimeUrl.href);
+      console.log(JSON.stringify(await migrateAccounts(args[2], { dataDir, config, runtime, protect: protectDataDir }), null, 2));
+      return;
+    }
+    if (existsSync(join(dataDir, migrationLock))) throw new Error("Account migration is in progress.");
     if (args[1] !== "enroll" || args.length !== 3) throw new Error("Use accounts enroll <id>");
     if (existsSync(join(dataDir, "instance.json"))) throw new Error("Stop the proxy before enrolling a Microsoft account");
     const runtime = await import(runtimeUrl.href);
@@ -124,6 +135,7 @@ export async function main(args) {
     else if(action==='stage'&&args.length===3)console.log(JSON.stringify(await updates.stage(args[2])));
     else throw Error('Use update check|status|stage <tag>|stage-local <directory>|source <owner/repo>|apply|rollback|recover');return;
   }
+  if (existsSync(join(dataDir, migrationLock)) && ["serve", "login", "setup"].includes(command)) throw new Error("Account migration is in progress.");
   const config = settings();
   const runtime = await import(runtimeUrl.href);
   runtime.validateBind(config.host, runtime.proxyApiKeys, config.accountGateway);
@@ -259,6 +271,9 @@ export async function main(args) {
     try { if (JSON.parse(readFileSync(instancePath, "utf8")).nonce === instance.nonce) rmSync(instancePath); } catch {}
     clearInterval(timer);
   });
+  if (existsSync(join(dataDir, migrationLock)) || config.accountGateway !== settings().accountGateway) {
+    throw new Error("Account migration changed or locked configuration during startup. Restart after maintenance.");
+  }
   if (existsSync(join(dataDir, "history-maintenance.lock"))) throw new Error("History restore maintenance is in progress. Inspect the lock before starting.");
   runtime.registerServiceController(serviceController({ root, launcher, dataDir, instance }));
   let gateway;
