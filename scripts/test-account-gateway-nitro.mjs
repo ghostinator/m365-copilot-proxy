@@ -214,6 +214,18 @@ try {
       await page.locator("#admin-settings:not([disabled])").waitFor({ timeout: 15000 });
       assert.equal(await page.locator("#admin-password").inputValue(), "");
       assert.equal(await page.locator("#key").inputValue(), "");
+      await page.getByRole("tab", { name: "Models" }).click();
+      const usageRow = page.locator("#model-usage-rows tr").filter({ hasText: model });
+      await usageRow.waitFor();
+      assert.equal(await usageRow.locator("td").nth(1).textContent(), "3");
+      await page.route("**/v1/proxy/model-info?*", async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.usage.models.find(row => row.model === model).requests = 4;
+        await route.fulfill({ response, json });
+      });
+      await usageRow.locator("td").nth(1).filter({ hasText: /^4$/ }).waitFor({ timeout: 15000 });
+      await page.unroute("**/v1/proxy/model-info?*");
       await page.getByRole("tab", { name: "Accounts" }).click();
       await page.getByRole("button", { name: "Check all accounts" }).click();
       await page.getByRole("region", { name: "Local account checks" }).waitFor();

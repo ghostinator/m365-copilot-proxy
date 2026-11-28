@@ -26,7 +26,9 @@ are independent of these filters. Tabs preserve filter selections, support
 arrow/Home/End navigation and can be linked directly, for example
 `/dashboard#models` and `/dashboard#errors`.
 
-The page refreshes every five seconds while visible. Polling the dashboard does
+Activity refreshes every five seconds while the dashboard is visible. The
+Models tab updates its usage table and open model details on the same schedule.
+Coming back to the tab triggers a refresh. Polling the dashboard does
 not create activity records or start Microsoft chats. **Run local checks** sends
 only sequential health/model-list GETs, labeled self-checks; listener inspection
 and readiness do not prove that any upstream model will answer.

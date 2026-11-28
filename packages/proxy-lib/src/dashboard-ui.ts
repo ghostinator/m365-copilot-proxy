@@ -104,4 +104,14 @@ el('connect').addEventListener('submit',e=>{e.preventDefault();const value=el('k
  selectTab('settings');el(target).focus();
 }
 for(const [id,target] of [['scope-operator','admin-password'],['scope-key','key']])el(id).addEventListener('click',()=>jumpToDashboardSettings(target));
-restoreDashboardKey();selectTab(typeof location==='undefined'?'overview':location.hash.slice(1));if(typeof window!=='undefined')window.addEventListener('hashchange',()=>selectTab(location.hash.slice(1)));if(typeof document.cookie==='string')void restoreDashboardOperator();setInterval(()=>{if(keyExpiresAt&&Date.now()>=keyExpiresAt)changeKey('');if(!document.hidden){refresh();void refreshConversationRecording();void checkDashboardEnrollment()}},5000);refresh();`;
+function pollVisibleDashboard(){
+ if(keyExpiresAt&&Date.now()>=keyExpiresAt)changeKey('');
+ if(document.hidden)return;
+ void refresh();void refreshConversationRecording();void checkDashboardEnrollment();
+ if(activeDashboardTab==='models')void loadModelInfo(false,true);
+}
+restoreDashboardKey();selectTab(typeof location==='undefined'?'overview':location.hash.slice(1));
+if(typeof window!=='undefined')window.addEventListener('hashchange',()=>selectTab(location.hash.slice(1)));
+if(typeof document.cookie==='string')void restoreDashboardOperator();
+document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)pollVisibleDashboard()});
+setInterval(pollVisibleDashboard,5000);refresh();`;

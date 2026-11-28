@@ -24,7 +24,7 @@ export const modelInfoHtml = `<section><h2>Model usage</h2><label id="model-acco
 </section>`;
 
 export const modelInfoScript = String.raw`
-let modelInfoLoad = 0;
+let modelInfoLoad = 0, modelInfoLoading = false;
 let modelRouteRevision = null, modelRoutesBusy = false;
 function modelRouteAccess(unlocked) {
   el('model-route-controls').disabled = !unlocked;
@@ -84,6 +84,7 @@ el('model-routes-preview').addEventListener('click', () => changeModelRoutes(fal
 el('model-routes-reload').addEventListener('click', () => changeModelRoutes(true));
 function clearModelInfo() {
   modelInfoLoad++;
+  modelInfoLoading = false;
   for (const id of ['model-usage-rows','model-info-details','model-info-selection']) el(id).replaceChildren();
   for (const id of ['model-usage-status','model-info-status']) el(id).textContent = '';
   for (const id of ['refresh-model-usage','get-model-info']) el(id).disabled = false;
@@ -128,13 +129,17 @@ function showModelInfo(model) {
     return [term, detail];
   }));
 }
-async function loadModelInfo(showDetails = false) {
+async function loadModelInfo(showDetails = false, background = false) {
+  if (background && modelInfoLoading) return;
+  modelInfoLoading = true;
   const id = ++modelInfoLoad;
   const range = el('model-usage-range').value;
   const status = el(showDetails ? 'model-info-status' : 'model-usage-status');
-  if (!showDetails) el('model-info-status').textContent = '';
-  for (const button of ['refresh-model-usage','get-model-info']) el(button).disabled = true;
-  status.textContent = 'Loading…';
+  if (!background) {
+    if (!showDetails) el('model-info-status').textContent = '';
+    for (const button of ['refresh-model-usage','get-model-info']) el(button).disabled = true;
+    status.textContent = 'Loading…';
+  }
   try {
     const response = await fetch('/v1/proxy/model-info?' + new URLSearchParams({range,...(!el('model-account-label').hidden&&el('model-account').value?{account:el('model-account').value}:{})}), {
       headers: dashboardReadHeaders(), cache: 'no-store', signal: AbortSignal.timeout(8000)
@@ -145,14 +150,17 @@ async function loadModelInfo(showDetails = false) {
     if (id !== modelInfoLoad) return;
     renderModelInfoOptions(result.catalog.map(model => model.id));
     showModelUsage(result.usage);
-    if (showDetails) {
+    if (showDetails || (background && el('model-info-details').childElementCount)) {
       showModelInfo(result.catalog.find(model => model.id === el('model-info-selection').value));
-      status.textContent = '';
+      el('model-info-status').textContent = '';
     }
   } catch (error) {
     if (id === modelInfoLoad) status.textContent = error.message;
   } finally {
-    if (id === modelInfoLoad) for (const button of ['refresh-model-usage','get-model-info']) el(button).disabled = false;
+    if (id === modelInfoLoad) {
+      modelInfoLoading = false;
+      for (const button of ['refresh-model-usage','get-model-info']) el(button).disabled = false;
+    }
   }
 }
 el('refresh-model-usage').addEventListener('click', () => loadModelInfo());
