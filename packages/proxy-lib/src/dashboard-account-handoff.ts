@@ -5,6 +5,7 @@ export const accountHandoffHtml = `<section id="account-handoff" hidden>
 <p>Prepare a new chat with an account in the same Microsoft tenant. Use the proxy key for the selected application.</p>
 <form id="handoff-form" autocomplete="off">
 <label for="handoff-app">Application</label><select id="handoff-app" required></select>
+<p id="handoff-route-help" role="status"></p><button type="button" id="handoff-connect" hidden>Set up a shared route</button>
 <label for="handoff-model">Model</label><select id="handoff-model" required></select>
 <label for="handoff-source">Original account</label><select id="handoff-source" required></select>
 <label for="handoff-destination">Destination account</label><select id="handoff-destination" required></select>
@@ -35,7 +36,8 @@ function resetAccountHandoff(hide=false){
 }
 function setHandoffOptions(id,entries){
   const selected=el(id).value;
-  routingOptions(id,[['','Select'],...entries],selected);
+  routingOptions(id,[['','Select'],...entries],entries.some(([value])=>value===selected)?selected:entries.length===1?entries[0][0]:'');
+  el(id).disabled=!entries.length;
 }
 function handoffChoices(){
   if(!handoffRouting)return;
@@ -45,8 +47,10 @@ function handoffChoices(){
   const order=Array.isArray(app?.accounts)?app.accounts:app?.accounts==='default'&&Array.isArray(policy.defaultAccountOrder)?policy.defaultAccountOrder:[];
   const eligible=model=>Array.isArray(model.accounts)?order.filter(id=>model.accounts.includes(id)):[];
   const enabled=id=>policy.accounts.some(account=>account.id===id&&account.enabled);
-  const models=policy.models.filter(model=>Array.isArray(app?.models)&&app.models.includes(model.modelId)
+  const models=policy.models.filter(model=>handoffRouting.models.includes(model.modelId)&&Array.isArray(app?.models)&&app.models.includes(model.modelId)
     &&eligible(model).length>1&&eligible(model).some(enabled));
+  el('handoff-route-help').textContent=app&&!models.length?'This application has no model shared by two accounts. Connect another account to one of its models.':'';
+  el('handoff-connect').hidden=!app||!!models.length||el('quick-routing').hidden;
   setHandoffOptions('handoff-model',models.map(model=>[model.modelId,model.modelId]));
   const model=models.find(model=>model.modelId===el('handoff-model').value);
   const accounts=model?eligible(model).map(id=>[id,policy.accounts.find(account=>account.id===id).label]):[];
@@ -55,6 +59,26 @@ function handoffChoices(){
 }
 function renderAccountHandoff(routing){
   handoffRouting=routing;el('account-handoff').hidden=!routing||!operatorToken;handoffChoices();
+}
+function requestHandoffSource(request){
+  if(!operatorToken||!key||!handoffRouting||request.source==='self-check'||!request.model
+    ||!handoffRouting.keys.some(app=>app.id===request.apiKeyId))return;
+  const matches=handoffRouting.accounts.filter(account=>account.label===request.accountLabel);
+  return matches.length===1?matches[0].id:undefined;
+}
+function openRequestHandoff(request){
+  const source=requestHandoffSource(request);if(!source)return;
+  resetAccountHandoff();
+  selectTab('accounts');
+  if(typeof location!=='undefined')location.hash='accounts';
+  el('handoff-app').value=request.apiKeyId;handoffChoices();
+  if([...el('handoff-model').options].some(option=>option.value===request.model)){
+    el('handoff-model').value=request.model;handoffChoices();
+    if([...el('handoff-source').options].some(option=>option.value===source)){
+      el('handoff-source').value=source;handoffChoices();
+    }
+  }
+  el('handoff-app').focus();
 }
 function invalidateAccountHandoff(){
   handoffGeneration++;handoffPreview=null;el('handoff-finish').disabled=true;el('handoff-status').textContent='';
@@ -106,4 +130,12 @@ el('handoff-finish').addEventListener('click',async()=>{
   }catch(error){if(generation===handoffGeneration){invalidateAccountHandoff();el('handoff-status').textContent=error.message}}
 });
 el('handoff-clear').addEventListener('click',()=>resetAccountHandoff());
+el('handoff-connect').addEventListener('click',()=>{
+  const appId=el('handoff-app').value,policy=handoffRouting.policy;
+  const rule=policy.keys.find(row=>row.keyId===appId);
+  const configured=Array.isArray(rule?.models)?rule.models:[];
+  const alternative=handoffRouting.accounts.find(account=>account.state!=='sign-in-required'&&
+    configured.some(model=>!appModelAccounts(policy,rule,model).includes(account.id)));
+  openGuidedRouting(appId,alternative?.id);
+});
 `;

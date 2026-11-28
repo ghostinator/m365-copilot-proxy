@@ -2,6 +2,24 @@ export const dashboardAccountsHtml = String.raw`<section><h2>Accounts</h2>
 <ul id="accounts-list"><li>Loading accounts…</li></ul>
 <div id="accounts-sign-in"><p>Connect an application key and sign in to enroll accounts, verify a model, or change routing.</p>
 <button type="button" id="accounts-access">Open operator sign-in</button></div></section>
+<section id="enrollment-panel" hidden><h2>Enroll a Microsoft account</h2>
+<p>Finish Microsoft sign-in and MFA in the browser window on the Windows VM.</p>
+<form id="enrollment-form"><fieldset id="enrollment-controls" disabled>
+<label>Account ID <input id="enrollment-id" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}" placeholder="work-account"></label>
+<button type="submit">Enroll account</button>
+</fieldset></form><p id="enrollment-status" role="status"></p></section>
+<section id="quick-routing" hidden><h2>Connect an account to an app</h2>
+<div class="filter-controls"><label for="quick-account">Account</label><select id="quick-account"></select>
+<label for="quick-key">Application</label><select id="quick-key"></select>
+<label for="quick-strategy">How new chats are assigned</label><select id="quick-strategy"><option value="rotate">Round robin · keep chats together</option><option value="priority">Prefer this account · primary + backup</option></select></div>
+<details id="quick-model-picker"><summary id="quick-model-count">Choose models</summary><fieldset id="quick-model-select"><legend>Models to connect</legend></fieldset></details>
+<p>Each chat stays on its assigned account.</p>
+<button type="button" id="quick-preview">Preview routing</button>
+<button type="button" id="quick-apply" disabled>Save routing</button>
+<p id="quick-routing-status" role="status"></p><ul id="quick-routing-models"></ul></section>
+<section id="application-routing-summary" hidden><h2>Routing by application</h2><div class="table-wrap"><table>
+<thead><tr><th>Application</th><th>Routing mode</th><th>Eligible accounts</th><th>Models</th><th></th></tr></thead><tbody id="application-routing-rows"></tbody>
+</table></div></section>
 <section id="account-checks-panel" hidden><h2>Account checks</h2>
 <button type="button" id="check-all-accounts">Check all accounts</button>
 <p id="account-checks-status" role="status">Uses local worker status and routing configuration.</p>
@@ -24,19 +42,7 @@ export const dashboardAccountsHtml = String.raw`<section><h2>Accounts</h2>
 <p id="verify-account-status" role="status"></p>
 <ul id="verify-account-results"></ul>
 <small>Each result describes one sample on the tested route at the recorded time.</small>
-</section>
-<section id="enrollment-panel" hidden><h2>Enroll a Microsoft account</h2>
-<p>Finish Microsoft sign-in and MFA in the browser window on the Windows VM.</p>
-<form id="enrollment-form"><fieldset id="enrollment-controls" disabled>
-<label>Account ID <input id="enrollment-id" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}" placeholder="work-account"></label>
-<button type="submit">Enroll account</button>
-</fieldset></form><p id="enrollment-status" role="status"></p></section>
-<section id="quick-routing" hidden><h2>Enable and route traffic</h2>
-<div class="filter-controls"><label for="quick-account">New account</label><select id="quick-account"></select>
-<label for="quick-key">Application key</label><select id="quick-key"></select></div>
-<button type="button" id="quick-preview">Preview traffic switch</button>
-<button type="button" id="quick-apply" disabled>Enable and route traffic</button>
-<p id="quick-routing-status" role="status"></p><ul id="quick-routing-models"></ul></section>`;
+</section>`;
 
 export const dashboardAccountsScript = String.raw`
 let enrollmentPending=false,enrollmentState=null,lastEnrollment=null,lastActivated=null,quickRouting=null,quickPreview=null,quickBusy=false;
@@ -187,6 +193,7 @@ function resetDashboardEnrollment() {
   el('accounts-sign-in').hidden=false;el('enrollment-panel').hidden=true;el('quick-routing').hidden=true;
   el('enrollment-controls').disabled=true;el('enrollment-id').value='';el('enrollment-status').textContent='';
   el('quick-account').replaceChildren();el('quick-key').replaceChildren();
+  el('application-routing-summary').hidden=true;el('application-routing-rows').replaceChildren();
   accountChecksBusy=false;accountVerifyBusy=false;accountVerifyTargets=[];
   for(const id of ['account-checks-panel','account-checks-table','account-recent-assignments','verify-account-panel'])el(id).hidden=true;
   for(const id of ['account-checks-results','account-assignment-results','verify-account-app','verify-account-model','verify-account-target','verify-account-results'])el(id).replaceChildren();
@@ -210,15 +217,60 @@ function renderEnrollmentRouting(result) {
     result.keys.some(app=>app.id===selectedApp)?selectedApp:'');
   if(previousRevision!==result.revision||el('verify-account-app').value!==selectedApp)el('verify-account-confirm').checked=false;
   updateAccountVerificationSelection();
-  const routed=new Set(result.policy.accounts.map(account=>account.id));
-  const eligible=result.accounts.filter(account=>!routed.has(account.id)&&account.state==='disabled');
+  const eligible=result.accounts.filter(account=>account.state!=='sign-in-required');
   const selectedAccount=el('quick-account').value,selectedKey=el('quick-key').value;
-  routingOptions('quick-account',eligible.map(account=>[account.id,account.label]));
+  routingOptions('quick-account',eligible.map(account=>[account.id,account.label+(account.enabled?'':' · ready to connect')]));
   if(eligible.some(account=>account.id===selectedAccount))el('quick-account').value=selectedAccount;
   routingOptions('quick-key',[['','Select an application key'],...result.keys.map(app=>[app.id,app.label])]);
   if(result.keys.some(app=>app.id===selectedKey))el('quick-key').value=selectedKey;
   el('quick-routing').hidden=!eligible.length||!result.keys.length;
-  el('quick-preview').disabled=!el('quick-key').value||quickBusy;
+  if(previousRevision!==result.revision)selectQuickModels();
+  renderApplicationRouting(result);
+}
+
+function appModelAccounts(policy,rule,model){
+  const allowed=policy.models.find(row=>row.modelId===model)?.accounts;
+  const accounts=rule?.accounts==='default'?policy.defaultAccountOrder:rule?.accounts;
+  return Array.isArray(allowed)&&Array.isArray(accounts)?accounts.filter(id=>allowed.includes(id)):[];
+}
+function renderApplicationRouting(result){
+  const {policy,keys}=result;
+  el('application-routing-summary').hidden=!keys.length;
+  el('application-routing-rows').replaceChildren(...keys.map(app=>{
+    const row=document.createElement('tr'),rule=policy.keys.find(rule=>rule.keyId===app.id);
+    const models=(Array.isArray(rule?.models)?rule.models:[]).map(model=>appModelAccounts(policy,rule,model)
+      .filter(id=>policy.accounts.some(account=>account.id===id&&account.enabled))).filter(ids=>ids.length);
+    const accountCounts=new Map();
+    for(const ids of models)for(const id of ids)accountCounts.set(id,(accountCounts.get(id)||0)+1);
+    const names=[...accountCounts].map(([id,count])=>(result.accounts.find(row=>row.id===id)?.label||id)+' ('+count+' models)');
+    for(const value of [app.label,models.length?(rule.strategy==='rotate'?'Round robin':'Primary + backup'):'No routes',names.join(', ')||'None',models.length]){
+      const cell=document.createElement('td');cell.textContent=String(value);row.append(cell);
+    }
+    const button=document.createElement('button');button.type='button';button.textContent='Edit routing';button.setAttribute('aria-label','Edit routing for '+app.label);
+    button.addEventListener('click',()=>openGuidedRouting(app.id));const action=document.createElement('td');action.append(button);row.append(action);return row;
+  }));
+}
+function selectQuickModels(){
+  const policy=quickRouting?.policy,rule=policy?.keys?.find(row=>row.keyId===el('quick-key').value);
+  const models=Array.isArray(rule?.models)?rule.models.filter(model=>appModelAccounts(policy,rule,model).length):[];
+  const legend=document.createElement('legend');legend.textContent='Models to connect';
+  el('quick-model-select').replaceChildren(legend,...models.map(model=>{
+    const label=document.createElement('label'),input=document.createElement('input');
+    input.type='checkbox';input.value=model;input.checked=true;label.append(input,' '+model);return label;
+  }));
+  el('quick-model-count').textContent=models.length?'Choose models ('+models.length+' selected)':'No configured models to connect';
+  el('quick-preview').disabled=!models.length||!el('quick-account').value||quickBusy;
+}
+function quickSelectedModels(){return [...el('quick-model-select').querySelectorAll('input:checked')].map(input=>input.value)}
+function openGuidedRouting(appId,accountId){
+  if(el('quick-routing').hidden)return false;
+  el('quick-key').value=appId;
+  const rule=quickRouting?.policy.keys.find(row=>row.keyId===appId);
+  const ordered=rule?.accounts==='default'?quickRouting.policy.defaultAccountOrder:rule?.accounts;
+  const selected=accountId||(Array.isArray(ordered)?ordered[0]:'');
+  if(selected&&[...el('quick-account').options].some(option=>option.value===selected))el('quick-account').value=selected;
+  el('quick-strategy').value=rule?.strategy==='rotate'?'rotate':'priority';
+  clearQuickPreview();selectQuickModels();el('quick-key').focus();return true;
 }
 
 function showEnrollmentState(result) {
@@ -232,7 +284,7 @@ function showEnrollmentState(result) {
     failed:'Enrollment could not finish. Check the Windows VM and try again.'
   };
   if(result.state==='complete'&&result.accountId===lastActivated){
-    el('enrollment-status').textContent='Routing enabled. New chats prefer '+lastActivated+' when its worker is ready.';
+    el('enrollment-status').textContent='Routing enabled for '+lastActivated+'.';
   }else el('enrollment-status').textContent=result.message||messages[result.state]||'Enrollment status unavailable.';
 }
 
@@ -249,6 +301,7 @@ async function checkDashboardEnrollment(accountId) {
     if(result.state==='complete'&&result.accountId&&result.accountId!==lastEnrollment){
       lastEnrollment=result.accountId;
       await loadAccountRouting();
+      if([...el('quick-account').options].some(option=>option.value===result.accountId))el('quick-account').value=result.accountId;
     }
   }catch(error){
     if(generation===operatorLoginGeneration){
@@ -266,43 +319,48 @@ async function checkDashboardEnrollment(accountId) {
 async function quickRoute(apply) {
   if(!quickRouting||quickBusy||!operatorToken||!key)return;
   const generation=operatorLoginGeneration;
-  const accountId=el('quick-account').value,keyId=el('quick-key').value;
-  if(!accountId||!keyId||apply&&!quickPreview)return;
+  const accountId=el('quick-account').value,keyId=el('quick-key').value,strategy=el('quick-strategy').value;
+  const modelIds=quickSelectedModels();
+  if(!accountId||!keyId||!modelIds.length||apply&&!quickPreview)return;
   const preview=quickPreview;
   clearQuickPreview();
   quickBusy=true;
   el('quick-preview').disabled=true;
-  for(const id of ['quick-account','quick-key'])el(id).disabled=true;
+  for(const id of ['quick-account','quick-key','quick-strategy','quick-model-select'])el(id).disabled=true;
   try {
     if(apply){
       const {revision,previewDigest,policy}=preview;
-      await operatorCommand({action:'account-routing-quick-apply',revision,previewDigest,policy});
+      await operatorCommand({action:'account-routing-quick-apply',revision,previewDigest,policy,keyId});
       if(generation!==operatorLoginGeneration)return;
       lastActivated=accountId;
-      el('enrollment-status').textContent='Routing enabled. New chats prefer '+accountId+' when its worker is ready.';
       await loadAccountRouting();
+      el('quick-routing-status').textContent='Routing saved.';
+      el('enrollment-status').textContent='Routing enabled for '+accountId+'.';
       return;
     }
-    const result=await operatorCommand({action:'account-routing-quick-preview',revision:quickRouting.revision,accountId,keyId});
+    const result=await operatorCommand({action:'account-routing-quick-preview',revision:quickRouting.revision,accountId,keyId,strategy,modelIds});
     if(generation!==operatorLoginGeneration||result.revision!==quickRouting?.revision)return;
     quickPreview=result;
     const app=quickRouting.keys.find(row=>row.id===keyId)?.label||keyId;
     const account=quickRouting.accounts.find(row=>row.id===accountId)?.label||accountId;
-    el('quick-routing-status').textContent=app+' will prefer '+account+' for '+result.models.length+' configured models.'
+    const affected=(result.affectedApplications||[]).map(row=>row.label+' ('+row.models.length+' models)');
+    el('quick-routing-status').textContent=(strategy==='rotate'?app+' will include '+account+' in round robin':app+' will prefer '+account)+' for '+result.models.length+' models.'
+      +(result.additionalModels?.length?' Existing shared grants also enable '+result.additionalModels.join(', ')+'.':'')
+      +(affected.length?' Shared grants also change routing for '+affected.join(', ')+'.':'')
       +(result.losesLegacyFallback?' Older chats on this key without a gateway assignment may need a new conversation.':'');
     const names=new Map(quickRouting.accounts.map(row=>[row.id,row.label]));
     el('quick-routing-models').replaceChildren(...result.models.map(model=>{
       const li=document.createElement('li');
-      const fallback=(result.fallbackOrder?.[model]||[]).map(id=>names.get(id)||id);
-      li.textContent=model+' · '+[account,...fallback].join(' → ');return li;
+      const order=(result.accountOrder?.[model]||[]).map(id=>names.get(id)||id);
+      li.textContent=model+' · '+order.join(strategy==='rotate'?', ':' → ');return li;
     }));
   }catch(error){
     if(generation===operatorLoginGeneration)el('quick-routing-status').textContent=error.message;
   }finally{
     if(generation===operatorLoginGeneration){
       quickBusy=false;
-      for(const id of ['quick-account','quick-key'])el(id).disabled=false;
-      el('quick-preview').disabled=!el('quick-key').value;
+      for(const id of ['quick-account','quick-key','quick-strategy','quick-model-select'])el(id).disabled=false;
+      el('quick-preview').disabled=!el('quick-key').value||!quickSelectedModels().length;
       el('quick-apply').disabled=!quickPreview;
     }
   }
@@ -321,8 +379,11 @@ el('enrollment-form').addEventListener('submit',event=>{
   const id=el('enrollment-id').value.trim();
   if(id)void checkDashboardEnrollment(id);
 });
-for(const id of ['quick-account','quick-key'])el(id).addEventListener('change',()=>{
-  clearQuickPreview();el('quick-preview').disabled=!el('quick-key').value;
+for(const id of ['quick-account','quick-key','quick-strategy','quick-model-select'])el(id).addEventListener('change',()=>{
+  clearQuickPreview();if(id==='quick-key')selectQuickModels();
+  const count=quickSelectedModels().length;
+  if(id==='quick-model-select')el('quick-model-count').textContent='Choose models ('+count+' selected)';
+  el('quick-preview').disabled=!el('quick-key').value||!el('quick-account').value||!count;
 });
 el('quick-preview').addEventListener('click',()=>quickRoute(false));
 el('quick-apply').addEventListener('click',()=>quickRoute(true));

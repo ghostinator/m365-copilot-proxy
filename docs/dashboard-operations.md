@@ -215,10 +215,12 @@ model incidents. Use fixture data; do not trigger live failures just for screens
 Follow the [supervised rollout and rollback](windows-service.md#opt-in-to-account-routing)
 to enable gateway mode. Unlock **Settings → Operator access**, then use
 **Accounts → Enroll account**. Complete Microsoft sign-in on the Windows host.
-Enable the enrolled account under **Accounts → Account routing** and set the
-accounts granted to each application and model. Preview and apply the routing
-policy. A newer policy revision, a restart or a changed proposal requires
-another preview.
+Use **Accounts → Connect an account to an app** for a newly enrolled or
+existing account. Choose the app, models and routing mode, then preview and
+save. The preview identifies other apps affected by shared model grants and
+any additional models enabled by existing grants. **Routing by application**
+shows the effective model coverage for each account. Use **Advanced routing
+rules** for individual grants and account order.
 
 **Check all accounts** shows each worker's observed authentication, registry
 match and the number of model routes configured for at least one active
@@ -231,8 +233,8 @@ the selected model and account at the recorded time. The Accounts panel keeps
 recent assignments and verification results for the current proxy process.
 Dispatched checks also appear in saved request history.
 
-Each application can use **Priority and fallback** (the default) or **Rotate
-new conversations**. Rotation advances after a new assignment for a particular
+Each application can use **Primary + backup** or **Round robin**. Round robin
+advances after a new assignment for a particular
 application and model. It skips workers that are disabled, unready or have an
 observed model allowance wall. The rotation cursor resets when the proxy
 restarts or the effective account order changes. Existing conversations keep
@@ -240,7 +242,10 @@ their assigned account.
 
 **Continue on another account** requires the key of the selected application
 and an operator grant. Select the original and destination accounts and a
-model available on both. Paste a recap or load a plain-text export and edit it
+model available on both. When no model is shared, **Set up a shared route**
+opens guided routing for the selected app. You can also open a request's details
+and choose **Continue on another account** to prefill its known application,
+model and account. Paste a recap or load a plain-text export and edit it
 to remove credentials, attachments and raw tool payloads. If your client set
 an original conversation ID, enter it to check the source assignment. Preview
 and prepare the continuation. The proxy requires current identity evidence

@@ -1,5 +1,4 @@
-export const accountRoutingHtml = '<section id="account-routing" hidden><h2>Account routing</h2>' +
-  '<p>Advanced rules for accounts, application keys and models.</p>' +
+export const accountRoutingHtml = '<details id="account-routing" hidden><summary>Advanced routing rules</summary>' +
   '<button id="routing-refresh" type="button">Load account routing</button>' +
   '<fieldset id="routing-editor" disabled><legend>Routing settings</legend>' +
   '<label>Account<select id="routing-account"></select></label><label>Local label<input id="routing-label" maxlength="100"></label>' +
@@ -8,13 +7,13 @@ export const accountRoutingHtml = '<section id="account-routing" hidden><h2>Acco
   '<label id="routing-rule-label">Select rule<select id="routing-rule"></select></label>' +
   '<fieldset id="routing-model-options"><legend>Allowed models</legend><div id="routing-models"></div>' +
   '<label>Default model<select id="routing-default-model"></select></label></fieldset>' +
-  '<label id="routing-strategy-label" hidden>New conversations<select id="routing-strategy"><option value="priority">Priority and fallback</option><option value="rotate">Rotate new conversations</option></select></label>' +
+  '<label id="routing-strategy-label" hidden>How new chats are assigned<select id="routing-strategy"><option value="priority">Primary + backup</option><option value="rotate">Round robin · keep chats together</option></select></label>' +
   '<label>Account routing<select id="routing-mode"><option value="deny">Deny</option><option value="ordered">Ordered accounts</option><option value="default">Use gateway default</option></select></label>' +
   '<label>Account order<select id="routing-order" size="4"></select></label>' +
   '<button type="button" id="routing-up">Move up</button><button type="button" id="routing-down">Move down</button><button type="button" id="routing-remove">Remove</button>' +
   '<label>Eligible account<select id="routing-add-choice"></select></label><button type="button" id="routing-add">Add to account order</button></fieldset>' +
   '<button type="button" id="routing-preview" disabled>Preview changes</button><button type="button" id="routing-apply" disabled>Apply preview</button>' +
-  '<pre id="routing-diff" hidden></pre><p id="routing-status" role="status"></p></section>';
+  '<pre id="routing-diff" hidden></pre><p id="routing-status" role="status"></p></details>';
 
 export const accountRoutingScript = String.raw`
 let routingState=null,routingDraft=null,routingPreview=null;
@@ -130,7 +129,7 @@ async function previewOrApplyRouting(apply=false){
     for(const section of ['accounts','keys','models'])for(const row of result.policy[section]){
       const id=row.id||row.keyId||row.modelId;if(!state.policy[section].some(old=>(old.id||old.keyId||old.modelId)===id&&JSON.stringify(old)===JSON.stringify(row))){
         if(section==='accounts')changes.push(row.label+' · '+(row.enabled?'enabled':'disabled'));
-        if(section==='keys')changes.push((state.keys.find(key=>key.id===id)?.label||id)+' · models '+row.models+' · accounts '+(Array.isArray(row.accounts)?row.accounts.map(routingLabel).join(' → '):row.accounts)+' · default '+(row.defaultModel||'proxy default')+' · '+(row.strategy==='rotate'?'Rotate new conversations':'Priority and fallback'));
+        if(section==='keys')changes.push((state.keys.find(key=>key.id===id)?.label||id)+' · models '+row.models+' · accounts '+(Array.isArray(row.accounts)?row.accounts.map(routingLabel).join(' → '):row.accounts)+' · default '+(row.defaultModel||'proxy default')+' · '+(row.strategy==='rotate'?'Round robin · keep chats together':'Primary + backup'));
         if(section==='models')changes.push(row.modelId+' · accounts '+(Array.isArray(row.accounts)?row.accounts.map(routingLabel).join(' → '):row.accounts));
       }
     }

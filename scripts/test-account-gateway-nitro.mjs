@@ -227,6 +227,10 @@ try {
       await usageRow.locator("td").nth(1).filter({ hasText: /^4$/ }).waitFor({ timeout: 15000 });
       await page.unroute("**/v1/proxy/model-info?*");
       await page.getByRole("tab", { name: "Accounts" }).click();
+      await page.locator("#handoff-app").selectOption("legacy");
+      await page.getByText("This application has no model shared by two accounts.", { exact: false }).waitFor();
+      await page.getByRole("button", { name: "Set up a shared route" }).click();
+      assert.equal(await page.locator("#quick-key").inputValue(), "legacy");
       await page.getByRole("button", { name: "Check all accounts" }).click();
       await page.getByRole("region", { name: "Local account checks" }).waitFor();
       assert.match(await page.locator("#account-checks-results").textContent(), /Fixture account/);
@@ -234,7 +238,9 @@ try {
       await page.locator("#enrollment-id").fill("second-fixture");
       await page.getByRole("button", { name: "Enroll account", exact: true }).click();
       await page.getByText(/Enrollment complete/).waitFor({ timeout: 15000 });
+      await page.locator("#quick-account").selectOption("second-fixture");
       await page.locator("#quick-key").selectOption("legacy");
+      await page.locator("#quick-strategy").selectOption("priority");
       await page.locator("#quick-preview").click();
       await page.getByText(/will prefer second-fixture/).waitFor({ timeout: 15000 });
       assert.match(await page.locator("#quick-routing-models").textContent(), /second-fixture → Fixture account/);
@@ -245,10 +251,14 @@ try {
         if (local.accounts.some(account => account.id === "second-fixture" && account.state === "ready")) break;
         await delay(100);
       }
-      await page.locator("#handoff-app").selectOption("legacy");
-      await page.locator("#handoff-model").selectOption(model);
-      await page.locator("#handoff-source").selectOption("fixture");
-      await page.locator("#handoff-destination").selectOption("second-fixture");
+      await page.getByRole("tab", { name: "Requests" }).click();
+      const request = page.locator("#source-history details").filter({ hasText: /account Fixture account/ }).first();
+      await request.locator("summary").click();
+      await request.getByRole("button", { name: "Continue on another account" }).click();
+      assert.equal(await page.locator("#handoff-app").inputValue(), "legacy");
+      assert.equal(await page.locator("#handoff-model").inputValue(), model);
+      assert.equal(await page.locator("#handoff-source").inputValue(), "fixture");
+      assert.equal(await page.locator("#handoff-destination").inputValue(), "second-fixture");
       await page.locator("#handoff-context").fill("Synthetic recap reviewed in the dashboard.");
       await page.getByRole("button", { name: "Preview handoff", exact: true }).click();
       await page.getByRole("button", { name: "Prepare continuation", exact: true }).click();

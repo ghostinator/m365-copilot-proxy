@@ -3,7 +3,7 @@ import { getAvailableModels } from "@m365-copilot/core";
 import { z } from "zod/v4";
 import type { AccountGateway } from "./account-gateway.js";
 import { onboardingRouting } from "./account-routing-onboarding.js";
-import type { RoutingPolicy } from "./account-routing-policy.js";
+import { permittedAccounts, type RoutingPolicy } from "./account-routing-policy.js";
 import { accountIdSchema, type ActivityQuery } from "./activity-schema.js";
 import type { HttpActivity } from "./http-activity.js";
 import { operatorAccess } from "./operator-access.js";
@@ -79,8 +79,9 @@ export const accountRoutingCommands = [
   z.strictObject({ action: z.literal("account-routing-status") }),
   z.strictObject({ action: z.literal("account-routing-preview"), revision, policy: candidate }),
   z.strictObject({ action: z.literal("account-routing-apply"), revision, previewDigest, policy: candidate }),
-  z.strictObject({ action: z.literal("account-routing-quick-preview"), revision, accountId: accountIdSchema, keyId }),
-  z.strictObject({ action: z.literal("account-routing-quick-apply"), revision, previewDigest, policy: candidate }),
+  z.strictObject({ action: z.literal("account-routing-quick-preview"), revision, accountId: accountIdSchema, keyId,
+    strategy: z.enum(["priority", "rotate"]).optional(), modelIds: z.array(z.string().min(1).max(100)).min(1).max(512).optional() }),
+  z.strictObject({ action: z.literal("account-routing-quick-apply"), revision, previewDigest, policy: candidate, keyId: keyId.optional() }),
 ] as const;
 type RoutingCommand = z.infer<(typeof accountRoutingCommands)[number]>;
 type PublicPolicy = z.infer<typeof candidate>;
@@ -89,8 +90,8 @@ function publicPolicy(policy: ReturnType<AccountGateway["routingSnapshot"]>["pol
     defaultAccountOrder: policy.defaultAccountOrder, keys: policy.keys, models: policy.models };
 }
 
-function digestPolicy(revision: string, policy: RoutingPolicy, quick: boolean) {
-  const reviewed = quick ? [revision, policy, "quick"] : [revision, policy];
+function digestPolicy(revision: string, policy: RoutingPolicy, quick: boolean, selectedKey?: string) {
+  const reviewed = quick ? [revision, policy, "quick", ...(selectedKey ? [selectedKey] : [])] : [revision, policy];
   return createHmac("sha256", previewKey).update(JSON.stringify(reviewed)).digest("hex");
 }
 
@@ -125,11 +126,30 @@ export function dashboardRoutingCommand(gateway: AccountGateway | undefined, com
     requireActiveKey(gateway, command.keyId);
     const identityRef = gateway.enrolledAccountBinding(command.accountId);
     if (!identityRef) throw new Error("Select an enrolled account.");
+    const guided = command.strategy ? { strategy: command.strategy, modelIds: command.modelIds } : undefined;
+    if (command.modelIds && (!guided || new Set(command.modelIds).size !== command.modelIds.length)) throw new Error("Select distinct configured models.");
     const { policy: proposal, ...summary } = onboardingRouting(snapshot.policy, command.keyId, {
       id: command.accountId, label: command.accountId, enabled: true, identityRef,
-    });
+    }, guided);
     const policy = gateway.previewRouting(command.revision, proposal);
-    return { ...summary, revision: command.revision, previewDigest: digestPolicy(command.revision, policy, true), policy: publicPolicy(policy) };
+    const keys = gateway.applicationKeys();
+    const others = [...(keys?.keys.filter(key => !key.revokedAt && key.id !== command.keyId) ?? []),
+      ...(keys?.legacyConfigured && command.keyId !== "legacy" ? [{ id: "legacy", label: "Legacy environment key" }] : [])];
+    const affectedApplications = others.flatMap(({ id, label }) => {
+      const models = policy.models.flatMap(({ modelId }) => {
+        const before = permittedAccounts(snapshot.policy, id, modelId).filter(account => existing.get(account)?.enabled);
+        const after = permittedAccounts(policy, id, modelId).filter(account => policy.accounts.some(row => row.id === account && row.enabled));
+        return JSON.stringify(before) !== JSON.stringify(after) ? [modelId] : [];
+      });
+      return models.length ? [{ label, models }] : [];
+    });
+    const selectedKey = guided ? command.keyId : undefined;
+    const additionalModels = guided ? policy.models.flatMap(({ modelId }) =>
+      !summary.models.includes(modelId) && permittedAccounts(policy, command.keyId, modelId).includes(command.accountId)
+        && (!existing.get(command.accountId)?.enabled || !permittedAccounts(snapshot.policy, command.keyId, modelId).includes(command.accountId))
+        ? [modelId] : []) : [];
+    const accountOrder = Object.fromEntries(summary.models.map(model => [model, permittedAccounts(policy, command.keyId, model)]));
+    return { ...summary, affectedApplications, additionalModels, accountOrder, revision: command.revision, previewDigest: digestPolicy(command.revision, policy, true, selectedKey), policy: publicPolicy(policy) };
   }
 
   const changed = command.policy.accounts.map(account => {
@@ -142,10 +162,11 @@ export function dashboardRoutingCommand(gateway: AccountGateway | undefined, com
     return { ...account, identityRef };
   });
   const policy = gateway.previewRouting(command.revision, { ...command.policy, accounts: changed });
-  const digest = digestPolicy(command.revision, policy, command.action === "account-routing-quick-apply");
+  const digest = digestPolicy(command.revision, policy, command.action === "account-routing-quick-apply", command.action === "account-routing-quick-apply" ? command.keyId : undefined);
   if (command.action === "account-routing-preview") return { revision: command.revision, previewDigest: digest, policy: publicPolicy(policy) };
   if (!timingSafeEqual(Buffer.from(command.previewDigest, "hex"), Buffer.from(digest, "hex"))) throw new Error("The account policy differs from the preview. Preview it again.");
-  if (command.action === "account-routing-quick-apply") {
+  if (command.action === "account-routing-quick-apply" && command.keyId) requireActiveKey(gateway, command.keyId);
+  else if (command.action === "account-routing-quick-apply") {
     // Only the selected key can reference the new account in a signed quick preview.
     const account = policy.accounts.find(account => !existing.has(account.id));
     const key = account && policy.keys.find(key => Array.isArray(key.accounts) && key.accounts[0] === account.id);

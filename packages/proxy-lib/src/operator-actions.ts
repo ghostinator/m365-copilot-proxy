@@ -88,7 +88,8 @@ export async function operatorAction(req: Request, activity: HttpActivity, acces
     const bytes = await boundedBytes(new Response(req.body, { headers: req.headers.has("content-length") ? { "content-length": req.headers.get("content-length")! } : undefined }), maxBytes, requestSignal(req.signal, 10_000));
     value = command.parse(JSON.parse(bytes.toString("utf8")));
     if (bytes.length > 4096 && value.action !== "account-routing-preview" && value.action !== "account-routing-apply" &&
-      value.action !== "account-routing-quick-apply" && value.action !== "account-handoff-preview" && value.action !== "account-handoff-finish") throw new Error();
+      value.action !== "account-routing-quick-preview" && value.action !== "account-routing-quick-apply" &&
+      value.action !== "account-handoff-preview" && value.action !== "account-handoff-finish") throw new Error();
   } catch { return Response.json({ error: { message: "Invalid operator command or request exceeds its size limit." } }, { status: 400, headers: { ...headers, Connection: "close" } }); }
   try {
     if (value.action === "admin-status") return Response.json({ configured: access.password.configured() }, { headers });

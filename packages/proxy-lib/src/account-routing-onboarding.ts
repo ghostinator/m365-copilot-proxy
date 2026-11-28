@@ -19,8 +19,12 @@ function inheritedOrder(defaults: string[], orders: string[][]): string[] {
   return result;
 }
 
-export function onboardingRouting(policy: RoutingPolicy, keyId: string, account: RoutingPolicy["accounts"][number]) {
-  if (policy.accounts.some(existing => existing.id.toLowerCase() === account.id.toLowerCase() || existing.identityRef === account.identityRef)) {
+type GuidedRouting = { strategy: "priority" | "rotate"; modelIds?: string[] };
+
+export function onboardingRouting(policy: RoutingPolicy, keyId: string, account: RoutingPolicy["accounts"][number], guided?: GuidedRouting) {
+  const existing = policy.accounts.find(row => row.id === account.id);
+  if ((!guided && existing) || (existing && existing.identityRef !== account.identityRef) ||
+    policy.accounts.some(row => row.id !== account.id && (row.id.toLowerCase() === account.id.toLowerCase() || row.identityRef === account.identityRef))) {
     throw new Error("Select a freshly enrolled account that has no routing policy binding.");
   }
   const key = policy.keys.find(rule => rule.keyId === keyId);
@@ -29,19 +33,24 @@ export function onboardingRouting(policy: RoutingPolicy, keyId: string, account:
     const accounts = permittedAccounts(policy, keyId, modelId);
     return accounts.length ? [[modelId, accounts] as const] : [];
   }));
-  const models = Object.keys(fallbackOrder);
-  if (!key || !Array.isArray(configuredOrder) || !models.length) {
+  const models = guided?.modelIds ?? Object.keys(fallbackOrder);
+  if (!key || !Array.isArray(configuredOrder) || !models.length || models.some(model => !Object.hasOwn(fallbackOrder, model))) {
     throw new Error("The selected application key has no configured routes to extend.");
   }
 
   const previousOrder = key.accounts === "default" ? inheritedOrder(configuredOrder, Object.values(fallbackOrder)) : configuredOrder;
+  const withAccount = (order: string[]) => {
+    const other = order.filter(id => id !== account.id);
+    return guided?.strategy === "rotate" ? [...other, account.id] : [account.id, ...other];
+  };
+  const selectedModels = new Set(models);
   const enabled: RoutingPolicy = {
     ...policy,
-    accounts: [...policy.accounts, account],
-    keys: policy.keys.map(rule => rule === key ? { ...rule, accounts: [account.id, ...previousOrder] } : rule),
+    accounts: existing ? policy.accounts.map(row => row === existing ? { ...row, enabled: true } : row) : [...policy.accounts, account],
+    keys: policy.keys.map(rule => rule === key ? { ...rule, accounts: withAccount(previousOrder), ...(guided ? { strategy: guided.strategy } : {}) } : rule),
     models: policy.models.map(rule =>
-      Object.hasOwn(fallbackOrder, rule.modelId) && Array.isArray(rule.accounts)
-        ? { ...rule, accounts: [account.id, ...rule.accounts] } : rule),
+      selectedModels.has(rule.modelId) && Array.isArray(rule.accounts)
+        ? { ...rule, accounts: guided ? [...new Set([...rule.accounts, account.id])] : withAccount(rule.accounts) } : rule),
   };
   return { policy: enabled, models, fallbackOrder, losesLegacyFallback: legacyAccountFor(policy, keyId) !== undefined };
 }

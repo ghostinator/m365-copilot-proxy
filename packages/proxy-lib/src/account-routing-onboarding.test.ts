@@ -100,6 +100,28 @@ it("previews and removes a migrated key's unassigned legacy fallback", () => {
   expect(legacyAccountFor(f.routing.read().policy, f.selected)).toBeUndefined();
 });
 
+it("connects an existing account to a selected model and previews effects on other applications", () => {
+  const f = fixture();
+  const fixturePolicy = structuredClone(f.initial.policy);
+  fixturePolicy.keys.find(key => key.keyId === f.other)!.models = [chat, outside, reasoning];
+  const { revision } = f.routing.save(f.initial.revision, fixturePolicy);
+  const request = { action: "account-routing-quick-preview", revision,
+    accountId: "alpha", keyId: f.selected, strategy: "rotate", modelIds: [outside] };
+  expect(() => f.command(request)).toThrow();
+  const preview = f.command({ ...request, accountId: "beta", modelIds: [reasoning] });
+  expect(preview).toMatchObject({ accountOrder: { [reasoning]: ["alpha", "beta"] }, additionalModels: [],
+    affectedApplications: [{ label: "Other application", models: [reasoning] }] });
+  if (!("previewDigest" in preview)) throw new Error("Expected a routing preview");
+  const apply = { action: "account-routing-quick-apply", revision: preview.revision, previewDigest: preview.previewDigest, policy: preview.policy };
+  expect(() => f.command({ ...apply, keyId: f.other })).toThrow();
+  expect(() => f.command(apply)).toThrow();
+  f.command({ ...apply, keyId: f.selected });
+  const policy = f.routing.read().policy;
+  expect(policy.keys.find(key => key.keyId === f.selected)?.strategy).toBe("rotate");
+  expect(permittedAccounts(policy, f.selected, reasoning)).toEqual(["alpha", "beta"]);
+  expect(permittedAccounts(policy, f.other, outside)).toEqual(["beta"]);
+});
+
 it("rejects conflicting inherited fallback orders without changing routing", () => {
   const f = fixture("conflict");
   expect(() => f.preview()).toThrow(/fallback order/i);

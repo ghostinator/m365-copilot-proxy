@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { dashboardResponse } from "./dashboard.js";
 async function dashboard() {
   const elements = new Map<string, any>(), blobs: Blob[] = [];
-  const node = () => ({ textContent: "", value: "", hidden: false, disabled: false, children: [] as any[], dataset: {}, style: {}, listeners: {} as Record<string, Function>, attributes: {} as Record<string,string>, setAttribute(name: string,value: string) {this.attributes[name]=value}, querySelectorAll: () => [], addEventListener(event: string, callback: Function) { this.listeners[event] = callback; }, replaceChildren(...children: any[]) { this.children = children; }, append(...children: any[]) { this.children.push(...children); }, click() {}, focus() {} });
+  const node = () => ({ textContent: "", type: "", checked: false, value: "", hidden: false, disabled: false, children: [] as any[], dataset: {}, style: {}, listeners: {} as Record<string, Function>, attributes: {} as Record<string,string>, setAttribute(name: string,value: string) {this.attributes[name]=value}, querySelectorAll(selector: string) {return selector === "input:checked" ? this.children.flatMap(child => child.children ?? []).filter(child => child.type === "checkbox" && child.checked) : []}, addEventListener(event: string, callback: Function) { this.listeners[event] = callback; }, replaceChildren(...children: any[]) { this.children = children; }, append(...children: any[]) { this.children.push(...children); }, click() {}, focus() {} });
   const el = (id: string) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
   const pending: { resolve: (value: any) => void; url: string; headers?: HeadersInit; body?: BodyInit | null }[] = [];
   const context = createContext({ Option: class { constructor(public text: string, public value: string) {} }, document: { getElementById: el, createElement: node }, fetch: (url: string, init?: RequestInit) => new Promise(resolve => pending.push({ resolve, url, headers: init?.headers, body: init?.body })), AbortController, AbortSignal, URLSearchParams, Blob, URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:synthetic"; }, revokeObjectURL() {} }, setInterval: () => 0, clearTimeout: () => {}, setTimeout: () => 0 });
@@ -317,21 +317,22 @@ it("previews one selected application and applies only the signed quick routing 
   const config = {
     revision: "routing-fixture", keys: [{ id: "client", label: "App" }],
     accounts: [{ id: "original", label: "Original", state: "ready" }, { id: "second", label: "Second", state: "disabled" }],
-    policy: { accounts: [{ id: "original" }] },
+    policy: { accounts: [{ id: "original", enabled: true }], keys: [{ keyId: "client", accounts: ["original"], models: ["gpt-6.1-sol"] }],
+      models: [{ modelId: "gpt-6.1-sol", accounts: ["original"] }] },
   };
   runInContext(`key='app-credential';operatorToken='grant';operatorExpiry=Date.now()+60000;
     renderEnrollmentRouting(${JSON.stringify(config)});
-    el('quick-account').value='second';el('quick-key').value='client';quickRoute(false)`,context);
+    el('quick-account').value='second';el('quick-key').value='client';el('quick-strategy').value='rotate';selectQuickModels();quickRoute(false)`,context);
   const request = pending[1];
-  expect(JSON.parse(String(request.body))).toEqual({action:"account-routing-quick-preview",revision:"routing-fixture",accountId:"second",keyId:"client"});
-  const proposal = {revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]},models:["gpt-6.1-sol"],fallbackOrder:{"gpt-6.1-sol":["original"]},losesLegacyFallback:true};
+  expect(JSON.parse(String(request.body))).toEqual({action:"account-routing-quick-preview",revision:"routing-fixture",accountId:"second",keyId:"client",strategy:"rotate",modelIds:["gpt-6.1-sol"]});
+  const proposal = {revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]},models:["gpt-6.1-sol"],accountOrder:{"gpt-6.1-sol":["original","second"]},losesLegacyFallback:true};
   request.resolve({ok:true,json:async()=>proposal});
   await new Promise(resolve=>setImmediate(resolve));
   expect(el("quick-routing-status").textContent).toContain("Older chats");
-  expect(el("quick-routing-models").children[0].textContent).toBe("gpt-6.1-sol · Second → Original");
+  expect(el("quick-routing-models").children[0].textContent).toBe("gpt-6.1-sol · Original, Second");
   expect(el("quick-apply").disabled).toBe(false);
   runInContext("quickRoute(true)",context);
-  expect(JSON.parse(String(pending[2].body))).toEqual({action:"account-routing-quick-apply",revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]}});
+  expect(JSON.parse(String(pending[2].body))).toEqual({action:"account-routing-quick-apply",revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]},keyId:"client"});
 });
 
 it("shows timestamped worker observations alongside aggregate readiness", async () => {

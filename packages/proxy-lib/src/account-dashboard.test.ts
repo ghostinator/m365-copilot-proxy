@@ -305,7 +305,7 @@ it("previews and applies an application's new-conversation rotation", async () =
   el("routing-strategy").value = "rotate";
   el("routing-strategy").listeners.change();
   await el("routing-preview").listeners.click();
-  expect(el("routing-diff").textContent).toContain("Rotate new conversations");
+  expect(el("routing-diff").textContent).toContain("Round robin");
   expect(f.routing.read().policy.keys[0]?.strategy).toBeUndefined();
   await el("routing-apply").listeners.click();
   expect(f.routing.read().policy.keys[0]?.strategy).toBe("rotate");
