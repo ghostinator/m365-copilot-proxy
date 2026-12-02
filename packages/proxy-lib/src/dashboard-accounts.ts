@@ -326,6 +326,7 @@ async function quickRoute(apply) {
   clearQuickPreview();
   quickBusy=true;
   el('quick-preview').disabled=true;
+  el('quick-routing-status').textContent=apply?'Saving routing…':'Checking routing changes…';
   for(const id of ['quick-account','quick-key','quick-strategy','quick-model-select'])el(id).disabled=true;
   try {
     if(apply){
@@ -384,6 +385,7 @@ for(const id of ['quick-account','quick-key','quick-strategy','quick-model-selec
   const count=quickSelectedModels().length;
   if(id==='quick-model-select')el('quick-model-count').textContent='Choose models ('+count+' selected)';
   el('quick-preview').disabled=!el('quick-key').value||!el('quick-account').value||!count;
+  if(!el('quick-preview').disabled)void quickRoute(false);
 });
 el('quick-preview').addEventListener('click',()=>quickRoute(false));
 el('quick-apply').addEventListener('click',()=>quickRoute(true));

@@ -241,7 +241,6 @@ try {
       await page.locator("#quick-account").selectOption("second-fixture");
       await page.locator("#quick-key").selectOption("legacy");
       await page.locator("#quick-strategy").selectOption("priority");
-      await page.locator("#quick-preview").click();
       await page.getByText(/will prefer second-fixture/).waitFor({ timeout: 15000 });
       assert.match(await page.locator("#quick-routing-models").textContent(), /second-fixture → Fixture account/);
       await page.locator("#quick-apply").click();

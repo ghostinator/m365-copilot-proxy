@@ -322,7 +322,7 @@ it("previews one selected application and applies only the signed quick routing 
   };
   runInContext(`key='app-credential';operatorToken='grant';operatorExpiry=Date.now()+60000;
     renderEnrollmentRouting(${JSON.stringify(config)});
-    el('quick-account').value='second';el('quick-key').value='client';el('quick-strategy').value='rotate';selectQuickModels();quickRoute(false)`,context);
+    el('quick-account').value='second';el('quick-key').value='client';el('quick-strategy').value='rotate';selectQuickModels();el('quick-strategy').listeners.change()`,context);
   const request = pending[1];
   expect(JSON.parse(String(request.body))).toEqual({action:"account-routing-quick-preview",revision:"routing-fixture",accountId:"second",keyId:"client",strategy:"rotate",modelIds:["gpt-6.1-sol"]});
   const proposal = {revision:"routing-fixture",previewDigest:"signed",policy:{accounts:[]},models:["gpt-6.1-sol"],accountOrder:{"gpt-6.1-sol":["original","second"]},losesLegacyFallback:true};

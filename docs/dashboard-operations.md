@@ -217,7 +217,8 @@ to enable gateway mode. Unlock **Settings → Operator access**, then use
 **Accounts → Enroll account**. Complete Microsoft sign-in on the Windows host.
 Use **Accounts → Connect an account to an app** for a newly enrolled or
 existing account. Choose the app, models and routing mode, then preview and
-save. The preview identifies other apps affected by shared model grants and
+save. Changing a selection prepares the preview automatically and enables
+Save when validation finishes. The preview identifies other apps affected by shared model grants and
 any additional models enabled by existing grants. **Routing by application**
 shows the effective model coverage for each account. Use **Advanced routing
 rules** for individual grants and account order.

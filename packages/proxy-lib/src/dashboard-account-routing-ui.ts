@@ -144,7 +144,7 @@ el('routing-account').addEventListener('change',routingAccountEditor);
 for(const id of ['routing-enabled','routing-label'])el(id).addEventListener('change',routingChangeAccount);
 el('routing-kind').addEventListener('change',()=>routingRuleEditor());
 el('routing-rule').addEventListener('change',()=>routingRuleEditor(false));
-for(const id of ['routing-mode','routing-default-model','routing-strategy'])el(id).addEventListener('change',()=>{const order=[...el('routing-order').options].map(option=>option.value);storeRoutingRule(order);renderRoutingOrder(order)});
+for(const id of ['routing-mode','routing-default-model','routing-strategy'])el(id).addEventListener('change',()=>{const order=[...el('routing-order').options].map(option=>option.value);storeRoutingRule(order);renderRoutingOrder(order);if(id==='routing-strategy')void previewOrApplyRouting()});
 for(const action of ['up','down','add','remove'])el('routing-'+action).addEventListener('click',()=>changeRoutingOrder(action));
 el('routing-preview').addEventListener('click',()=>previewOrApplyRouting());
 el('routing-apply').addEventListener('click',()=>previewOrApplyRouting(true));
