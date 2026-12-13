@@ -314,6 +314,8 @@ export class AccountGateway {
   async complete(request: Request, parsed: ClientAdapterRequest, authorization: ApplicationKey, trace?: RequestTrace, modelOmitted = false): Promise<Response> {
     const freshHeader = request.headers.get("x-m365-new-conversation");
     const headerId = request.headers.get("x-conversation-id");
+    const sessionAffinity = request.headers.get("x-m365-session-affinity");
+    const clientSessionId = sessionAffinity === null ? undefined : request.headers.get("x-session-id")?.toLowerCase();
     const { conversation_id: bodyId, ...body } = parsed.body;
     const explicitId = headerId ?? bodyId;
     if ((headerId !== null && (!headerId.trim() || headerId.length > 256 || /[\x00-\x1f\x7f]/.test(headerId)))
@@ -321,6 +323,11 @@ export class AccountGateway {
       || (headerId !== null && bodyId !== undefined && headerId !== bodyId)
       || (freshHeader !== null && (freshHeader !== "1" || !explicitId))) {
       return parsed.adapt(gatewayError(400, "Starting fresh requires X-M365-New-Conversation: 1 and a valid, unambiguous conversation ID."));
+    }
+
+    if (sessionAffinity !== null && (sessionAffinity !== "1" || explicitId || freshHeader !== null
+      || (clientSessionId !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(clientSessionId)))) {
+      return parsed.adapt(gatewayError(400, "Session affinity requires a UUID in X-Session-Id and no explicit conversation ID."));
     }
 
     const workerAbort = new AbortController();
@@ -352,7 +359,7 @@ export class AccountGateway {
       trace?.chat(model, body.stream);
       if (!getAvailableModels().includes(model)) return adaptError(gatewayError(403, "The requested model is not permitted."));
 
-      const input = makeAffinityInput(keyId, body, explicitId, freshHeader === "1");
+      const input = makeAffinityInput(keyId, body, explicitId, freshHeader === "1", clientSessionId);
       const match = this.options.affinity.lookup(input);
       if (match.kind === "ambiguous") return adaptError(conflict(match.kind));
       const legacy = match.kind === "unbound-continuation" ? legacyAccountFor(policy, keyId) : undefined;

@@ -538,6 +538,14 @@ upstream turns are serialized within the serving pool, and retained sessions
 and pending requests have configurable bounds. This corrects local session
 matching; it does not change how M365 stores a conversation.
 
+For multi-account routing, a client can opt into account affinity using
+`X-M365-Session-Affinity: 1` with a stable UUID in `X-Session-Id`. The gateway
+binds an application key and session UUID to a proxy assignment when the client
+starts clean or presents matching history. A bound UUID keeps requests on the
+same authorized account when history is rewritten. The worker still uses
+the exact acknowledged transcript to decide whether to continue the upstream
+conversation. Conflicting transcript ownership is rejected.
+
 - A "conversation" = a stable `ConversationId` (+ `X-SessionId`). M365 keeps **server-side context** for it.
 - Each **turn opens a fresh WebSocket** (with `invocationId:"0"`), but reuses the same `ConversationId`/`sessionId`, so the server threads them together. `isStartOfSession:true` only on turn 0.
 - **Send `X-RoutingParameter-SessionKey: <ConversationId>` as a header on every upgrade.** Without it the front end spreads a conversation's connections over backends in two regions (`x-calculatedbetarget` in the upgrade response names the one you got), which keep separate copies of the conversation: the turns fork, the server's `turnCount` steps back (1,2,3,2,4,…), and the model answers from a partial history. The query-string form does not pin. See hypotheses §32 F85 and `scripts/research/fork-probe.mjs`.

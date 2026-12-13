@@ -9,6 +9,9 @@ function object(value: unknown, label: string): Record<string, any> {
   return value as Record<string, any>;
 }
 
+export const PI_SESSION_AFFINITY_HEADER = { "X-M365-Session-Affinity": "1" } as const;
+export const PI_SESSION_AFFINITY_COMPAT = { sendSessionAffinityHeaders: true, sessionAffinityFormat: "openrouter" } as const;
+
 export function piProvider(baseUrl: string, apiKey: string) {
   const url = new URL(baseUrl);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error("Use an HTTP(S) endpoint without credentials, query or fragment");
@@ -17,7 +20,8 @@ export function piProvider(baseUrl: string, apiKey: string) {
   if (!url.pathname.endsWith("/v1")) throw new Error("The client endpoint must end in /v1");
   return {
     api: "openai-completions", baseUrl: url.href.replace(/\/$/, ""), apiKey: apiKey || "not-needed",
-    compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsUsageInStreaming: false },
+    headers: { ...PI_SESSION_AFFINITY_HEADER },
+    compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsUsageInStreaming: false, ...PI_SESSION_AFFINITY_COMPAT },
     models: getAvailableModels().map(id => ({ id, name: id, ...modelCapabilities(id) })),
   };
 }

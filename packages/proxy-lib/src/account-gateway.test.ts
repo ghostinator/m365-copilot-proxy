@@ -82,6 +82,51 @@ function streamReply(calls: { chunk: boolean; cancel: boolean }) {
 }
 
 describe("account gateway", () => {
+
+  it("keeps a Pi session on its assigned account through transcript rewrites", async () => {
+    const { send, run, routing, policy } = fixture();
+    const pi = { "X-M365-Session-Affinity": "1", "X-Session-Id": "24c6e6a3-4fb0-4182-ab5d-1354d1a8f428" };
+    const otherPi = { ...pi, "X-Session-Id": "0ec7697a-ec32-4ebc-854a-015a606f3366" };
+    const request = { ...opener, model: MODEL };
+    const followup = { role: "user", content: "followup" };
+    const compacted = { model: MODEL, messages: [{ role: "user", content: "Pi summary" }, assistant, followup] };
+
+    expect((await send(chat, request, pi)).status).toBe(200);
+    const assignmentId = run.mock.calls[0][1].assignmentId;
+    routing.save(routing.read().revision, {
+      ...policy, keys: [{ ...policy.keys[0], accounts: ["b", "a"] }],
+    });
+    expect((await send(chat, compacted)).status).toBe(409);
+    expect((await send(chat, compacted, otherPi)).status).toBe(409);
+    expect((await send(chat, compacted, pi)).status).toBe(200);
+    expect(run.mock.calls[1][0]).toBe("a");
+    expect(run.mock.calls[1][1]).toMatchObject({ assignmentId, body: compacted });
+
+    const other = { model: MODEL, messages: [{ role: "user", content: "second session" }] };
+    expect((await send(chat, other, otherPi)).status).toBe(200);
+    expect(run.mock.calls[2][0]).toBe("b");
+    const otherHistory = { ...other, messages: [...other.messages, assistant, followup] };
+    expect((await send(chat, otherHistory, pi)).status).toBe(409);
+    expect(run).toHaveBeenCalledTimes(3);
+
+    routing.save(routing.read().revision, {
+      ...policy, models: [{ modelId: MODEL, accounts: ["b"] }],
+    });
+    const revoked = await send(chat, compacted, pi);
+    expect(revoked.status).toBe(409);
+    expect((await revoked.json()).error.message).toMatch(/assigned route is no longer permitted/);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it("binds a Pi session to provable existing history during adoption", async () => {
+    const { send, run } = fixture();
+    const pi = { "X-M365-Session-Affinity": "1", "X-Session-Id": "24c6e6a3-4fb0-4182-ab5d-1354d1a8f428" };
+    expect((await send(chat, opener)).status).toBe(200);
+    const followup = { role: "user", content: "followup" };
+    expect((await send(chat, { messages: [...opener.messages, assistant, followup] }, pi)).status).toBe(200);
+    expect((await send(chat, { messages: [{ role: "user", content: "rewritten opener" }, assistant, followup] }, pi)).status).toBe(200);
+    expect(new Set(run.mock.calls.map(([, request]) => request.assignmentId)).size).toBe(1);
+  });
   it("verifies a selected account and stops an ordered sweep at a credit wall", async () => {
     const { gateway, run, key } = fixture();
     const req = new Request("http://localhost/v1/proxy/operator", { headers: { Authorization: "Bearer " + key.token } });

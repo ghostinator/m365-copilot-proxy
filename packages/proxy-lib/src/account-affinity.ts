@@ -13,6 +13,7 @@ export interface AffinityInput {
   keyId: string;
   transcript: readonly string[];
   explicitId?: string;
+  clientSessionId?: string;
   fresh: boolean;
   hasPriorTurns: boolean;
   lastAssistantDepth: number;
@@ -30,7 +31,7 @@ function reviewedUserText(messages: Body["messages"]): string | undefined {
 
 export function makeAffinityInput(
   keyId: string, body: Pick<Body, "messages" | "tools" | "tool_choice"> & { model?: string },
-  conversationId?: string, fresh = false,
+  conversationId?: string, fresh = false, clientSessionId?: string,
 ): AffinityInput {
   let lastAssistantDepth = 0;
   const transcript = body.messages.map((message, index) => {
@@ -41,6 +42,7 @@ export function makeAffinityInput(
     keyId,
     transcript,
     explicitId: conversationId,
+    clientSessionId,
     fresh,
     hasPriorTurns: body.messages.some(m => m.role === "assistant" || m.role === "tool"),
     lastAssistantDepth,
@@ -273,8 +275,11 @@ export class AffinityStore {
       (input.reviewedText === undefined || explicit[0].reviewedText !== this.digest(["reviewed-opener", input.reviewedText])
         || explicit[0].reviewedModel !== input.requestedModel)) return { kind: "ambiguous" };
 
-    // Use pending prefixes only to reject fresh starts that extend a dispatched request.
-    // An ordinary continuation must prove ownership through the latest assistant reply.
+    const byId = explicit[0];
+    const startingSession = !!input.clientSessionId && !byId && !input.hasPriorTurns;
+    const fresh = input.fresh || startingSession;
+    // Pending prefixes prevent a fresh start from extending a dispatched request.
+    // Transcript-only continuations must prove ownership through the latest assistant reply.
     const transcript = this.db.prepare(`
       WITH prefixes AS MATERIALIZED (SELECT key AS depth, value AS digest FROM json_each(?)),
       evidence AS (
@@ -285,14 +290,14 @@ export class AffinityStore {
         UNION
         SELECT assignment_id FROM prefixes JOIN anchors ON acknowledged = digest WHERE scope = ? AND depth >= ?
       )
-      SELECT id, account_id AS accountId, initial_request AS initialRequest, shared_initial AS sharedInitial,
+      SELECT id, account_id AS accountId, explicit_id AS explicitId, initial_request AS initialRequest, shared_initial AS sharedInitial,
         (SELECT model FROM reviewed_openers WHERE assignment_id = id) AS reviewedModel
       FROM evidence JOIN assignments ON id = assignment_id WHERE touched >= ?
       ORDER BY (initial_request <> ?) DESC LIMIT 2
-    `).all(prefixes, input.keyId, request, scope, request, Number(input.fresh), scope, input.lastAssistantDepth, cutoff, request);
-    if (input.fresh) return transcript.some(row => row.initialRequest !== request)
+    `).all(prefixes, input.keyId, request, scope, request, Number(fresh), scope, input.lastAssistantDepth, cutoff, request);
+    if (fresh) return transcript.some(row => row.initialRequest !== request)
       ? { kind: "ambiguous" } : { kind: "new" };
-    const byId = explicit[0], byHistory = transcript[0];
+    const byHistory = transcript[0];
     // Remember shared clean starts after one branch's anchors or assignment disappear.
     if (!byId && byHistory?.sharedInitial) return { kind: "ambiguous" };
     const exactKnownStart = byId?.initialRequest === request && !input.hasPriorTurns
@@ -300,7 +305,8 @@ export class AffinityStore {
     if (!exactKnownStart && (transcript.length > 1 || (byId && byHistory && byId.id !== byHistory.id))) {
       return { kind: "ambiguous" };
     }
-    if (byId && !byHistory && input.hasPriorTurns) return { kind: "ambiguous" };
+    if (byId && !byHistory && input.hasPriorTurns && !input.clientSessionId) return { kind: "ambiguous" };
+    if (input.clientSessionId && !byId && byHistory?.explicitId) return { kind: "ambiguous" };
     const row = byId ?? byHistory;
     if (row?.reviewedModel && !input.hasPriorTurns &&
       (byId?.id !== row.id || row.reviewedModel !== input.requestedModel)) return { kind: "ambiguous" };
@@ -320,7 +326,9 @@ export class AffinityStore {
   }
 
   private fingerprints(input: AffinityInput) {
-    const explicitId = input.explicitId ? this.digest(["id", input.keyId, input.explicitId]) : null;
+    const explicitId = input.clientSessionId
+      ? this.digest(["client-session", input.keyId, input.clientSessionId])
+      : input.explicitId ? this.digest(["id", input.keyId, input.explicitId]) : null;
     const scope = this.digest(["scope", input.keyId]);
     let request = scope;
     const prefixes: string[] = [];

@@ -18,6 +18,11 @@ it("preserves unrelated providers and exact backup bytes; dry-run does not write
   expect(merged.extra).toBe(42);
   expect(merged.providers.other.apiKey).toBe("preserve-me");
   expect(merged.providers.m365.apiKey).toBe("proxy-secret");
+  expect(merged.providers.m365.headers["X-M365-Session-Affinity"]).toBe("1");
+  expect(merged.providers.m365.compat).toMatchObject({
+    sendSessionAffinityHeaders: true,
+    sessionAffinityFormat: "openrouter",
+  });
   expect(merged.providers.m365.models.some((m: any) => m.id === "claude-sonnet")).toBe(true);
   expect(setupPiClient(path, "http://127.0.0.1:4141/v1", "proxy-secret").changed).toBe(false);
   expect(() => setupPiClient(path, "http://127.0.0.1:4142/v1", "proxy-secret")).toThrow(/--replace/);

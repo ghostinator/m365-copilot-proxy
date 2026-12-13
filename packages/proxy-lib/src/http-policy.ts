@@ -27,7 +27,7 @@ export function corsHeaders(req: Request): Record<string, string> {
   if (!origin) return {};
   const allowed = (process.env.M365_ALLOWED_ORIGINS ?? "").split(",").map(s => s.trim()).filter(Boolean);
   if (origin !== new URL(req.url).origin && !allowed.includes(origin)) return {};
-  return { "Access-Control-Allow-Origin": origin, "Vary": "Origin", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Conversation-Id, X-M365-New-Conversation, X-Api-Key, Anthropic-Version, Anthropic-Beta" };
+  return { "Access-Control-Allow-Origin": origin, "Vary": "Origin", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Conversation-Id, X-M365-New-Conversation, X-M365-Session-Affinity, X-Session-Id, X-Api-Key, Anthropic-Version, Anthropic-Beta" };
 }
 
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i;

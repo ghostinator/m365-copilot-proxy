@@ -6369,3 +6369,13 @@ streaming/SDK tests then passed. Responses now follows the served model, and
 Messages waits for content before announcing it while forwarding keepalives.
 The full follow-up unit run passed 701 tests (six live tests skipped), and strict
 workspace/Nitro type checks are now clean. These remain offline contract results.
+
+### H-PI-AFFINITY — transcript rewrites (2026-12-12)
+
+Hypothesis: a Pi history rewrite can break a valid account assignment under
+transcript-only routing. An exact replay should pin the account, while a
+synthetic system prompt, opener, or assistant-history change should miss.
+Each mutation reproduced the miss offline. Three deployed Pi 409s had zero
+upstream attempts, but stored diagnostics cannot identify the client-side
+trigger. See [Pi configuration](operations.md#local-dashboard-and-client-setup) and the
+Pi session affinity cases in `packages/proxy-lib/src/account-gateway.test.ts`.

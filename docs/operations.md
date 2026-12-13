@@ -230,6 +230,25 @@ Dry-run writes nothing and prints no API key. `--config path` selects another fi
 `--base-url https://host/v1` selects another endpoint. Remote endpoints require
 HTTPS. Setup sends no chat, changes no pi defaults and does not install pi itself.
 
+Current Pi versions send a stable session UUID when the provider enables
+session affinity. To enable it on an existing Pi provider, merge these settings
+into the corresponding objects and restart Pi.
+
+```json
+{
+  "headers": { "X-M365-Session-Affinity": "1" },
+  "compat": { "sendSessionAffinityHeaders": true, "sessionAffinityFormat": "openrouter" }
+}
+```
+
+The multi-account
+gateway binds that UUID to an account for the application key. After Pi
+compacts or rewrites the transcript, the account stays pinned and the worker
+can replay the supplied history into a fresh upstream conversation. Existing
+Pi chats can acquire the binding when the next request still matches the saved
+history. A chat that already fails that check needs a new Pi session with a
+summary as its first message.
+
 OpenClaw uses the same model generator as the plugin:
 
 ```text
