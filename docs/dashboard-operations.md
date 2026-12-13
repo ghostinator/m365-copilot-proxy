@@ -31,6 +31,24 @@ a valid key, select **Require an API key** or run `m365-proxy keys mode required
 on the host. Changes apply to new requests without a restart.
 See [application keys](api-keys.md).
 
+## Client configuration editor
+
+Open **Clients > Client configuration editor** and choose the file from the
+machine that runs the client. The editor accepts UTF-8 text up to 1 MiB,
+checks syntax for `.json` files, and lets you edit formats such as YAML and
+TOML as text. **Save edits** keeps a copy in the active tab. **Download saved
+file** exports it with the original filename. Files are processed in the
+browser and disappear when the tab closes. Install the downloaded copy on
+the client machine and reload or restart the client there.
+
+For Pi, select the provider that points at this proxy and apply the **Pi
+session affinity** preset. The preset updates the provider and relevant model
+overrides, then reformats the JSON for review. For a different client, the
+feature applies only if it can send `X-M365-Session-Affinity: 1` and a dynamic
+`X-Session-Id` UUID on each request. Keep the UUID stable within one chat
+and generate a new one for each new chat. See the
+[session affinity contract](m365-copilot-api.md#8-conversations--sessions).
+
 ## Troubleshooting and exports
 
 Combine Requests' application key, error category and exact request UUID with the
